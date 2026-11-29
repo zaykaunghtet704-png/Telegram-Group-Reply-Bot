@@ -5,7 +5,6 @@ from telegram import InlineKeyboardButton, InlineKeyboardMarkup, ChatPermissions
 from telegram.error import TelegramError
 
 from database import connect
-from moderation import add_warning, get_settings as get_moderation_settings
 
 OWNER_ID = 7974865879
 
@@ -116,6 +115,7 @@ async def moderation_action_callback(update, context, owner_id=OWNER_ID):
 
     try:
         if action == "warn":
+            from moderation import add_warning, get_settings as get_moderation_settings
             settings = get_moderation_settings(chat.id)
             _, total, result = await add_warning(
                 context.bot, chat.id, target_id, query.from_user.id,
