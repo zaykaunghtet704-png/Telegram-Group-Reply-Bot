@@ -7,6 +7,7 @@ import time
 from database import connect
 from telegram import ChatPermissions
 from telegram.error import TelegramError
+from telegram.ext import ApplicationHandlerStop
 
 MEDIA_TYPES = {
     "photo": ("photo", "ဓာတ်ပုံ"),
@@ -149,6 +150,7 @@ async def enforce_media_lock(update, context, owner_id=0):
         parse_mode="HTML",
         disable_web_page_preview=True,
     )
+    raise ApplicationHandlerStop
 
 
 async def track_join_raid(bot, chat, members):
