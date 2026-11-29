@@ -6,6 +6,7 @@ from telegram import Update, ChatPermissions
 from telegram.error import TelegramError
 from telegram.ext import ContextTypes, ApplicationHandlerStop
 from os import getenv
+from moderation_actions import send_violation_panel
 OWNER_ID = int(getenv("OWNER_ID", "7974865879") or 7974865879)
 
 
@@ -103,11 +104,8 @@ async def moderate_content(update: Update, context: ContextTypes.DEFAULT_TYPE, o
         await msg.delete()
     except TelegramError:
         return
-    _, total, result = await add_warning(context.bot, chat.id, user.id, 0, "18+ / မသင့်လျော်သော စာသား", cfg, user.full_name)
     try:
-        await context.bot.send_message(chat.id,
-            f"🔞 {user.mention_html()} — 18+ မသင့်လျော်သောစာသားကို ဖျက်ပြီး Warn {total}/{cfg['warn_limit']} ပေးထားသည်။\n{result}",
-            parse_mode="HTML")
+        await send_violation_panel(context.bot, chat.id, user, "18+ / မသင့်လျော်သော စာသား")
     except TelegramError:
         pass
     if owner_id:
