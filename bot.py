@@ -1194,6 +1194,103 @@ async def panel_callback(update, context):
         set_moderation_setting(chat.id, "adult_filter", int(not current))
     elif action == "game":
         set_games_enabled(chat.id, not games_enabled(chat.id))
+    elif action == "securitycenter":
+        sec = get_security(chat.id)
+        mod = get_moderation_settings(chat.id)
+        body = (
+            "🛡️ SECURITY CENTER\n━━━━━━━━━━━━━━━━━━━━\n"
+            f"Master Security: {'ON' if sec['enabled'] else 'OFF'}\n"
+            f"Anti-Link: {'ON' if sec['anti_link'] else 'OFF'}\n"
+            f"Anti-Spam/Flood: {'ON' if sec['anti_spam'] else 'OFF'}\n"
+            f"Adult Text Filter: {'ON' if mod['adult_filter'] else 'OFF'}\n\n"
+            "Commands: /security on|off  /antilink on|off  /antispam on|off\n"
+            "Allowed domains: /allowlink domain.com"
+        )
+        await q.edit_message_text(body, reply_markup=InlineKeyboardMarkup([
+            [InlineKeyboardButton("🛡️ Master ON/OFF", callback_data="panel:security")],
+            [InlineKeyboardButton("🔗 Anti-Link", callback_data="panel:antilink"),
+             InlineKeyboardButton("🚫 Anti-Spam", callback_data="panel:antispam")],
+            [InlineKeyboardButton("🔞 Adult Filter", callback_data="panel:adult")],
+            [InlineKeyboardButton("⬅️ Main Menu", callback_data="panel:back")],
+        ]))
+        return
+    elif action == "membersafety":
+        sec = get_security(chat.id)
+        body = (
+            "👥 MEMBER SAFETY\n━━━━━━━━━━━━━━━━━━━━\n"
+            f"Anti-Nuke Alert Threshold: {sec['raid_limit']} actions / 60 sec\n\n"
+            "/setraidlimit 3 — သတိပေးအဆင့်ပြင်ရန်\n"
+            "/rules — Group စည်းကမ်းကြည့်ရန်\n"
+            "/setrules စည်းကမ်းစာသား — စည်းကမ်းသတ်မှတ်ရန်\n\n"
+            "မှတ်ချက်: CAPTCHA / Join Verification ကို မတပ်ဆင်ရသေးပါ။"
+        )
+        await q.edit_message_text(body, reply_markup=InlineKeyboardMarkup([
+            [InlineKeyboardButton("⬅️ Main Menu", callback_data="panel:back")],
+        ]))
+        return
+    elif action == "lockfilter":
+        body = (
+            "🔒 LOCK & FILTER\n━━━━━━━━━━━━━━━━━━━━\n"
+            "/lock — Group စာပို့ခွင့်အားလုံး Lock\n"
+            "/unlock — Group စာပို့ခွင့် ပြန်ဖွင့်\n"
+            "/addfilterword စာသား — Blocked word ထည့်ရန်\n"
+            "/listfilterwords — Filter စာရင်း\n"
+            "/delfilterword ID — Filter ဖယ်ရန်\n"
+            "/allowlink domain.com — ခွင့်ပြု Domain\n"
+            "/allowedlinks — Domain စာရင်း\n"
+            "/disallowlink domain.com — Domain ဖယ်ရန်\n\n"
+            "မှတ်ချက်: Per-media Lock ကို နောက်အဆင့်မှာ တည်ဆောက်မယ်။"
+        )
+        await q.edit_message_text(body, reply_markup=InlineKeyboardMarkup([
+            [InlineKeyboardButton("⬅️ Main Menu", callback_data="panel:back")],
+        ]))
+        return
+    elif action == "punishment":
+        cfg = get_moderation_settings(chat.id)
+        body = (
+            "⚖️ PUNISHMENT CENTER\n━━━━━━━━━━━━━━━━━━━━\n"
+            f"Warn Limit: {cfg['warn_limit']}\n"
+            f"Warn Action: {cfg['warn_action']}\n"
+            f"Mute Duration: {cfg['mute_seconds']} seconds\n\n"
+            "/warn — Reply လုပ်ပြီး Warn ပေးရန်\n"
+            "/warns — Warn History\n"
+            "/resetwarn — Warn ရှင်းရန်\n"
+            "/setwarnlimit 3 — Warn limit\n"
+            "/setwarnaction mute|kick|ban — Auto action\n"
+            "Deleted-message panel: Warn / Mute 1h / Ban"
+        )
+        await q.edit_message_text(body, reply_markup=InlineKeyboardMarkup([
+            [InlineKeyboardButton("⚠️ Warn Settings", callback_data="panel:warnsettings")],
+            [InlineKeyboardButton("⬅️ Main Menu", callback_data="panel:back")],
+        ]))
+        return
+    elif action == "admintools":
+        body = (
+            "👮 ADMIN TOOLS\n━━━━━━━━━━━━━━━━━━━━\n"
+            "• Group Admin စစ်ဆေးမှု\n"
+            "• Action Button နှိပ်သူကို ပြန်လည်စစ်ဆေးမှု\n"
+            "• Bot Owner / Group Admin ကာကွယ်မှု\n"
+            "• Group တစ်ခုချင်းစီ သီးခြား Setting\n\n"
+            "Bot ကို Delete Messages နှင့် Restrict Members permission ပေးထားပါ။"
+        )
+        await q.edit_message_text(body, reply_markup=InlineKeyboardMarkup([
+            [InlineKeyboardButton("⬅️ Main Menu", callback_data="panel:back")],
+        ]))
+        return
+    elif action == "securitylogs":
+        with db() as conn:
+            warning_count = conn.execute("SELECT COUNT(*) n FROM warnings WHERE chat_id=? AND active=1", (chat.id,)).fetchone()["n"]
+            recent_warnings = conn.execute("SELECT user_id,reason FROM warnings WHERE chat_id=? ORDER BY id DESC LIMIT 5", (chat.id,)).fetchall()
+            raid_count = conn.execute("SELECT COUNT(*) n FROM raid_actions WHERE chat_id=? AND created_at>?", (chat.id, time.time()-86400)).fetchone()["n"]
+        rows = [f"• User {r['user_id']}: {r['reason']}" for r in recent_warnings]
+        body = ("📜 SECURITY LOGS\n━━━━━━━━━━━━━━━━━━━━\n"
+                f"Active Warnings: {warning_count}\n"
+                f"Anti-Nuke events (24h): {raid_count}\n\n"
+                + ("\n".join(rows) if rows else "မကြာသေးမီ Warn မှတ်တမ်း မရှိပါ။"))
+        await q.edit_message_text(body, reply_markup=InlineKeyboardMarkup([
+            [InlineKeyboardButton("⬅️ Main Menu", callback_data="panel:back")],
+        ]))
+        return
     elif action == "allowlinks":
         domains = list_allowed_domains(chat.id)
         body = "\n".join("• " + d for d in domains) or "ခွင့်ပြုထားသော Domain မရှိသေးပါ။"
