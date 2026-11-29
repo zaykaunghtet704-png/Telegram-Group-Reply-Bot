@@ -447,8 +447,7 @@ async def owner_ad_command(update, context):
             except Forbidden:
                 failed += 1
                 if kind == "group":
-                    with db() as conn:
-                        conn.execute("UPDATE known_groups SET active=0 WHERE chat_id=?", (chat_id,))                else:
+                    with db() as conn:                        conn.execute("UPDATE known_groups SET active=0 WHERE chat_id=?", (chat_id,))                else:
                     with db() as conn:
                         conn.execute("UPDATE known_users SET ads_enabled=0 WHERE user_id=?", (chat_id,))
                 break
@@ -897,8 +896,7 @@ DEFAULT_GOODBYE_TEXT = "👋 {name} တစ်ယောက် Group မှ ထွ
 
 def render_member_message(template, member, chat, count):
     username = ("@" + member.username) if getattr(member, "username", None) else "မရှိပါ"
-    values = {        "{name}": member.full_name or "မသိရှိသူ",
-        "{username}": username,
+    values = {        "{name}": member.full_name or "မသိရှိသူ",        "{username}": username,
         "{id}": str(member.id),
         "{chat}": chat.title or "Group",
         "{count}": str(max(0, count)),
@@ -1347,8 +1345,7 @@ async def import_sqlite_command(update, context):
         await msg.reply_text("⛔ Bot Owner သာ SQLite Backup တင်သွင်းနိုင်ပါတယ်။")
         return
     source = msg.reply_to_message
-    document = source.document if source else None
-    if not document:
+    document = source.document if source else None    if not document:
         await msg.reply_text("SQLite Backup ဖိုင်ကို Bot ဆီ ပို့ပြီး အဲဒီဖိုင်ကို Reply လုပ်ကာ /importsqlite ပို့ပါ။")
         return    filename = (document.file_name or "").lower()
     if not filename.endswith((".db", ".sqlite", ".sqlite3")):
@@ -1797,8 +1794,7 @@ async def security_command(update, context):
     if not context.args or context.args[0].lower() not in ("on","off"):
         await update.effective_message.reply_text("အသုံးပြုပုံ: /security on|off")
         return
-    value=int(context.args[0].lower()=="on")
-    set_security(update.effective_chat.id,"enabled",value)
+    value=int(context.args[0].lower()=="on")    set_security(update.effective_chat.id,"enabled",value)
     await update.effective_message.reply_text("🛡️ Group Security ဖွင့်ပြီးပါပြီ။" if value else "Group Security ပိတ်ပြီးပါပြီ။")
 async def antilink_command(update, context):
     if not await require_admin(update, context): return
@@ -2005,6 +2001,9 @@ async def post_init(app):
         ("antilink", "Delete unauthorized links"),
         ("antispam", "Delete repeated spam"),
         ("setraidlimit", "Set anti-nuke alert threshold"),
+        ("medialock", "Lock or unlock one media type"),
+        ("medialocks", "Show media lock status"),
+        ("raidguard", "Configure join raid alerts"),
         ("addfilterword", "Add blocked phrase"),
         ("listfilterwords", "List blocked phrases"),
         ("delfilterword", "Delete blocked phrase"),
