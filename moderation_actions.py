@@ -154,7 +154,7 @@ async def moderation_action_callback(update, context, owner_id=OWNER_ID):
         else:
             await context.bot.ban_chat_member(chat.id, target_id)
             outcome = "⛔ Member ကို Ban လုပ်ပြီးပါပြီ။"
-    except TelegramError as exc:
+    except Exception as exc:
         with connect() as conn:
             conn.execute(
                 "UPDATE moderation_action_cases SET status='pending' WHERE id=? AND status='processing'",
