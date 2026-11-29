@@ -110,8 +110,12 @@ async def moderate_content(update: Update, context: ContextTypes.DEFAULT_TYPE, o
         pass
     if owner_id:
         try:
-            await context.bot.send_message(owner_id,
-                f"🛡️ Moderation Log\nGroup: {chat.title} ({chat.id})\nUser: {user.full_name} ({user.id})\nအကြောင်းရင်း: 18+ မသင့်လျော်သောစာသား\nWarn: {total}/{cfg['warn_limit']}")
+            await context.bot.send_message(
+                owner_id,
+                f"🛡️ Moderation Log\nGroup: {chat.title} ({chat.id})\n"
+                f"User: {user.full_name} ({user.id})\n"
+                "အကြောင်းရင်း: 18+ မသင့်လျော်သောစာသား\nAction: Admin review pending",
+            )
         except TelegramError:
             pass
     raise ApplicationHandlerStop
