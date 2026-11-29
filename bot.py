@@ -19,6 +19,7 @@ from telegram.ext import (
 from security import init_security_db, get_security, set_security, moderate_message, monitor_member_change, owner_raid_decision, add_blocked_word, list_blocked_words, delete_blocked_word, add_allowed_domain, list_allowed_domains, delete_allowed_domain
 from moderation import init_moderation_db, get_settings as get_moderation_settings, set_setting as set_moderation_setting, moderate_content, manual_warn, show_warnings, reset_warnings
 from moderation_actions import init_action_db, moderation_action_callback
+from advanced_security import (init_advanced_security, media_lock_command, media_locks_command, enforce_media_lock, track_join_raid, raid_guard_command)
 from group_features import init_group_features, set_rules_command, rules_command, lock_command, unlock_command
 from owner_control import (init_owner_control, owner_command, owner_callback,
                            get_user_restrictions, owner_ban_command, owner_unban_command)
@@ -447,8 +448,7 @@ async def owner_ad_command(update, context):
                 failed += 1
                 if kind == "group":
                     with db() as conn:
-                        conn.execute("UPDATE known_groups SET active=0 WHERE chat_id=?", (chat_id,))
-                else:
+                        conn.execute("UPDATE known_groups SET active=0 WHERE chat_id=?", (chat_id,))                else:
                     with db() as conn:
                         conn.execute("UPDATE known_users SET ads_enabled=0 WHERE user_id=?", (chat_id,))
                 break
@@ -897,8 +897,7 @@ DEFAULT_GOODBYE_TEXT = "👋 {name} တစ်ယောက် Group မှ ထွ
 
 def render_member_message(template, member, chat, count):
     username = ("@" + member.username) if getattr(member, "username", None) else "မရှိပါ"
-    values = {
-        "{name}": member.full_name or "မသိရှိသူ",
+    values = {        "{name}": member.full_name or "မသိရှိသူ",
         "{username}": username,
         "{id}": str(member.id),
         "{chat}": chat.title or "Group",
@@ -972,6 +971,10 @@ async def member_update(update, context):
     # Keep an explicit trace so missed Telegram service updates can be diagnosed in Render logs.
     if msg.new_chat_members:
         logger.info("New-member service update received: chat_id=%s count=%s", chat.id, len(msg.new_chat_members))
+        try:
+            await track_join_raid(context.bot, chat, msg.new_chat_members)
+        except Exception:
+            logger.exception("Anti-raid join tracking failed: chat_id=%s", chat.id)
     if msg.left_chat_member:
         logger.info("Left-member service update received: chat_id=%s user_id=%s", chat.id, msg.left_chat_member.id)
     try:
@@ -1347,8 +1350,7 @@ async def import_sqlite_command(update, context):
     document = source.document if source else None
     if not document:
         await msg.reply_text("SQLite Backup ဖိုင်ကို Bot ဆီ ပို့ပြီး အဲဒီဖိုင်ကို Reply လုပ်ကာ /importsqlite ပို့ပါ။")
-        return
-    filename = (document.file_name or "").lower()
+        return    filename = (document.file_name or "").lower()
     if not filename.endswith((".db", ".sqlite", ".sqlite3")):
         await msg.reply_text("❌ .db, .sqlite သို့မဟုတ် .sqlite3 ဖိုင်သာ လက်ခံပါတယ်။")
         return
@@ -1798,7 +1800,6 @@ async def security_command(update, context):
     value=int(context.args[0].lower()=="on")
     set_security(update.effective_chat.id,"enabled",value)
     await update.effective_message.reply_text("🛡️ Group Security ဖွင့်ပြီးပါပြီ။" if value else "Group Security ပိတ်ပြီးပါပြီ။")
-
 async def antilink_command(update, context):
     if not await require_admin(update, context): return
     if not context.args or context.args[0].lower() not in ("on","off"):
@@ -2047,6 +2048,7 @@ def main():
     init_security_db()
     init_moderation_db()
     init_action_db()
+    init_advanced_security()
     init_member_features()
     init_group_features()
     init_owner_control()
@@ -2185,6 +2187,9 @@ def main():
     app.add_handler(CommandHandler("addfilterword", add_filter_word_command))
     app.add_handler(CommandHandler("listfilterwords", list_filter_words_command))
     app.add_handler(CommandHandler("delfilterword", delete_filter_word_command))
+    app.add_handler(CommandHandler("medialock", media_lock_command))
+    app.add_handler(CommandHandler("medialocks", media_locks_command))
+    app.add_handler(CommandHandler("raidguard", raid_guard_command))
     app.add_handler(CommandHandler("learned", learned_list_command))
     app.add_handler(CommandHandler("forgetlearned", forget_learned_command))
     app.add_handler(CommandHandler("setlearnthreshold", set_learn_threshold))
@@ -2198,6 +2203,7 @@ def main():
     app.add_handler(CallbackQueryHandler(panel_callback, pattern=r"^panel:"))
     app.add_handler(ChatMemberHandler(lambda u, ctx: monitor_member_change(u, ctx, OWNER_ID), ChatMemberHandler.CHAT_MEMBER))
     app.add_handler(ChatMemberHandler(bot_membership_update, ChatMemberHandler.MY_CHAT_MEMBER))
+    app.add_handler(MessageHandler(filters.ALL & ~filters.COMMAND, lambda u, ctx: enforce_media_lock(u, ctx, OWNER_ID), block=False), group=-3)
     app.add_handler(MessageHandler((filters.TEXT & ~filters.COMMAND) | filters.CAPTION, lambda u, ctx: moderate_content(u, ctx, OWNER_ID)), group=-2)
     app.add_handler(MessageHandler(filters.ALL & ~filters.COMMAND, lambda u, ctx: moderate_message(u, ctx, OWNER_ID), block=False), group=-1)
     app.add_handler(MessageHandler(filters.StatusUpdate.NEW_CHAT_MEMBERS | filters.StatusUpdate.LEFT_CHAT_MEMBER, member_update), group=1)
