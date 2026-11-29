@@ -113,6 +113,17 @@ async def moderation_action_callback(update, context, owner_id=OWNER_ID):
         await query.answer("Member အချက်အလက် စစ်ဆေးမရပါ။", show_alert=True)
         return True
 
+    # Claim the case atomically so two admins cannot apply the same action twice.
+    with connect() as conn:
+        claimed = conn.execute(
+            "UPDATE moderation_action_cases SET status='processing' "
+            "WHERE id=? AND chat_id=? AND status='pending'",
+            (case_id, chat.id),
+        )
+    if claimed.rowcount != 1:
+        await query.answer("ဒီအမှုကို အခြား Admin က ကိုင်တွယ်နေပါပြီ။", show_alert=True)
+        return True
+
     try:
         if action == "warn":
             from moderation import add_warning, get_settings as get_moderation_settings
@@ -144,6 +155,11 @@ async def moderation_action_callback(update, context, owner_id=OWNER_ID):
             await context.bot.ban_chat_member(chat.id, target_id)
             outcome = "⛔ Member ကို Ban လုပ်ပြီးပါပြီ။"
     except TelegramError as exc:
+        with connect() as conn:
+            conn.execute(
+                "UPDATE moderation_action_cases SET status='pending' WHERE id=? AND status='processing'",
+                (case_id,),
+            )
         await query.answer(f"မအောင်မြင်ပါ။ Bot Admin Permission စစ်ပါ ({type(exc).__name__})။", show_alert=True)
         return True
 
