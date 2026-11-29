@@ -4,6 +4,7 @@ from urllib.parse import urlparse
 from collections import defaultdict, deque
 from database import connect as _db
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup
+from moderation_actions import send_violation_panel
 
 SPAM_WINDOW = defaultdict(deque)
 FLOOD_WINDOW = defaultdict(deque)
@@ -143,8 +144,10 @@ async def moderate_message(update, context, owner_id):
     try: await msg.delete()
     except Exception: return
     try:
-        await context.bot.send_message(chat.id, f"🛡️ {user.mention_html()} — {reason}။ စည်းကမ်းကို လိုက်နာပေးပါ။", parse_mode="HTML", disable_web_page_preview=True)
-    except Exception: pass
+        await send_violation_panel(context.bot, chat.id, user, reason)
+    except Exception:
+        # A failed notice must not stop the security handler or undo message deletion.
+        pass
 
 async def monitor_member_change(update, context, owner_id):
     change=update.chat_member
