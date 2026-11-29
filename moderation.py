@@ -106,7 +106,7 @@ async def moderate_content(update: Update, context: ContextTypes.DEFAULT_TYPE, o
         return
     try:
         await send_violation_panel(context.bot, chat.id, user, "18+ / မသင့်လျော်သော စာသား")
-    except TelegramError:
+    except Exception:
         pass
     if owner_id:
         try:
