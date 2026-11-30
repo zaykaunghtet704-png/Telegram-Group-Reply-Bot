@@ -16,7 +16,7 @@ from telegram.ext import (
     Application, CommandHandler, MessageHandler, CallbackQueryHandler,
     ContextTypes, ChatMemberHandler, filters, ApplicationHandlerStop, TypeHandler,
 )
-from security import init_security_db, get_security, set_security, moderate_message, monitor_member_change, owner_raid_decision, add_blocked_word, list_blocked_words, delete_blocked_word, add_allowed_domain, list_allowed_domains, delete_allowed_domain
+from security import init_security_db, get_security, set_security, moderate_message, monitor_member_change, owner_raid_decision, add_blocked_word, list_blocked_words, delete_blocked_word, add_allowed_domain, list_allowed_domains, delete_allowed_domain, init_forward_lock_db, forward_lock_command, enforce_forward_lock
 from moderation import init_moderation_db, get_settings as get_moderation_settings, set_setting as set_moderation_setting, moderate_content, manual_warn, show_warnings, reset_warnings
 from moderation_actions import init_action_db, moderation_action_callback
 from advanced_security import (init_advanced_security, media_lock_command, media_locks_command, enforce_media_lock, track_join_raid, raid_guard_command)
@@ -2084,6 +2084,7 @@ def main():
     init_db()
     init_learning_db()
     init_security_db()
+    init_forward_lock_db()
     init_moderation_db()
     init_action_db()
     init_advanced_security()
@@ -2221,6 +2222,7 @@ def main():
     app.add_handler(CommandHandler("security", security_command))
     app.add_handler(CommandHandler("antilink", antilink_command))
     app.add_handler(CommandHandler("antispam", antispam_command))
+    app.add_handler(CommandHandler("forwardlock", forward_lock_command))
     app.add_handler(CommandHandler("allowlink", allow_link_command))
     app.add_handler(CommandHandler("allowedlinks", allowed_links_command))
     app.add_handler(CommandHandler("disallowlink", disallow_link_command))
@@ -2253,6 +2255,7 @@ def main():
     app.add_handler(ChatMemberHandler(lambda u, ctx: monitor_member_change(u, ctx, OWNER_ID), ChatMemberHandler.CHAT_MEMBER))
     app.add_handler(ChatMemberHandler(bot_membership_update, ChatMemberHandler.MY_CHAT_MEMBER))
     app.add_handler(MessageHandler(filters.ALL & ~filters.COMMAND, lambda u, ctx: enforce_media_lock(u, ctx, OWNER_ID), block=False), group=-3)
+    app.add_handler(MessageHandler(filters.ALL & ~filters.COMMAND, lambda u, ctx: enforce_forward_lock(u, ctx, OWNER_ID), block=False), group=-2)
     app.add_handler(MessageHandler((filters.TEXT & ~filters.COMMAND) | filters.CAPTION, lambda u, ctx: moderate_content(u, ctx, OWNER_ID)), group=-2)
     app.add_handler(MessageHandler(filters.ALL & ~filters.COMMAND, lambda u, ctx: moderate_message(u, ctx, OWNER_ID), block=False), group=-1)
     app.add_handler(MessageHandler(filters.StatusUpdate.NEW_CHAT_MEMBERS | filters.StatusUpdate.LEFT_CHAT_MEMBER, member_update), group=1)
