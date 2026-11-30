@@ -202,6 +202,14 @@ class DatabaseAdapterTests(unittest.TestCase):
             "pro_member_access",
             "pro_content_locks",
             "pro_emergency_state",
+            "waifu_cards",
+            "waifu_inventory",
+            "waifu_group_settings",
+            "waifu_active_drops",
+            "game_wallets",
+            "game_quiz_players",
+            "game_mines",
+            "learn_messages",
         }
         self.assertTrue(expected.issubset(set(database.MIGRATION_TABLES)))
         self.assertIn("security_audit_logs", database.SERIAL_TABLES)
