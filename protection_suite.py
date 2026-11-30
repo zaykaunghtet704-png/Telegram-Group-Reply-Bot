@@ -250,7 +250,9 @@ async def enforce_edit_guard(update, context, owner_id=0):
         from moderation_actions import send_violation_panel
         await send_violation_panel(context.bot,chat.id,user,"စာတစ်စောင်ကို ၆၀ စက္ကန့်အတွင်း အကြိမ်များစွာ ပြင်ဆင်ခြင်း")
         _log(chat.id,"rapid_edit_spam","4+ edits in 60 seconds",0,user.id)
-    except TelegramError: pass
+    except Exception:
+        pass
+    raise ApplicationHandlerStop
 
 
 async def emergency_command(update, context):
