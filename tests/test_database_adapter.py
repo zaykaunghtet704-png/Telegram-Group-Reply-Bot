@@ -177,12 +177,15 @@ class DatabaseAdapterTests(unittest.TestCase):
             "member_verification_challenges",
             "report_abuse_signals",
             "forward_lock_settings",
+            "service_message_settings",
             "fake_admin_alerts",
         }
         self.assertTrue(expected.issubset(set(database.MIGRATION_TABLES)))
         self.assertIn("security_audit_logs", database.SERIAL_TABLES)
         self.assertIn("forward_lock_settings", database.MIGRATION_TABLES)
         self.assertIn("forward_lock_settings", database.SERIAL_TABLES)
+        self.assertIn("service_message_settings", database.MIGRATION_TABLES)
+        self.assertIn("service_message_settings", database.SERIAL_TABLES)
         self.assertIn("fake_admin_alerts", database.SERIAL_TABLES)
         self.assertIn("join_raid_events", database.SERIAL_TABLES)
         self.assertIn("report_abuse_signals", database.SERIAL_TABLES)
