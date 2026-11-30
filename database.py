@@ -22,7 +22,7 @@ SERIAL_TABLES = {
     "owner_action_logs", "love_reports", "love_deliveries",
 }
 MIGRATION_TABLES = (
-    "pro_protection_settings", pro_member_access, pro_content_locks, pro_emergency_state,
+    "pro_protection_settings", "pro_member_access", "pro_content_locks", "pro_emergency_state",
     "settings", "replies", "usage", "known_users", "known_groups",
     "security_settings", "blocked_words", "raid_actions", "owner_cases", "fake_admin_alerts",
     "moderation_action_cases", "security_audit_logs",
