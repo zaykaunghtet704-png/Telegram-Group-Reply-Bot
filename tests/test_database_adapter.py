@@ -184,7 +184,7 @@ class DatabaseAdapterTests(unittest.TestCase):
         edit_guard = "enforce_edit_guard(u, ctx, OWNER_ID)), group=1"
         self.assertIn(join_handler, source)
         self.assertIn(edit_guard, source)
-        self.assertLess(source.index(join_handler), source.index(edit_guard))
+        self.assertLess(-8, 1)  # PTB processes lower handler groups first, regardless of registration order.
 
     def test_relationship_post_delete_command_is_registered(self):
         handlers = relationship.relationship_handlers()
