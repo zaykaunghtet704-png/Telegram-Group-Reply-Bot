@@ -2211,8 +2211,6 @@ async def post_init(app):
         ("memberaccess", "Admin: whitelist or blacklist a member"),
         ("contentlock", "Lock contact, location, poll or game"),
         ("emergency", "Emergency group lockdown / restore"),
-        ("contentlock", "Lock contact, location, poll or game"),
-        ("emergency", "Emergency group lockdown / restore"),
         ("forwardlock", "Toggle forwarded-message lock"),
         ("servicemsg", "Configure join/leave/pin service notice cleanup"),
         ("antilink", "Delete unauthorized links"),
