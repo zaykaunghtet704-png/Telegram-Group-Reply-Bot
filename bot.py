@@ -1227,6 +1227,9 @@ async def panel_callback(update, context):
             "/setraidlimit 3 — သတိပေးအဆင့်ပြင်ရန်\n"
             "/rules — Group စည်းကမ်းကြည့်ရန်\n"
             "/setrules စည်းကမ်းစာသား — စည်းကမ်းသတ်မှတ်ရန်\n\n"
+            "/raidguard status — Join-Raid အခြေအနေ\n"
+            "/raidguard 8 60 — 60 စက္ကန့်အတွင်း 8 ယောက်ဝင်လျှင် Alert\n"
+            "/raidguard on|off — Anti-Raid ဖွင့်/ပိတ်\n\n"
             "မှတ်ချက်: CAPTCHA / Join Verification ကို မတပ်ဆင်ရသေးပါ။"
         )
         await q.edit_message_text(body, reply_markup=InlineKeyboardMarkup([
@@ -1238,6 +1241,8 @@ async def panel_callback(update, context):
             "🔒 LOCK & FILTER\n━━━━━━━━━━━━━━━━━━━━\n"
             "/lock — Group စာပို့ခွင့်အားလုံး Lock\n"
             "/unlock — Group စာပို့ခွင့် ပြန်ဖွင့်\n"
+            "/medialocks — Media Lock အခြေအနေ\n"
+            "/medialock photo|video|sticker|gif|voice|audio|document|video_note on|off\n"
             "/addfilterword စာသား — Blocked word ထည့်ရန်\n"
             "/listfilterwords — Filter စာရင်း\n"
             "/delfilterword ID — Filter ဖယ်ရန်\n"
