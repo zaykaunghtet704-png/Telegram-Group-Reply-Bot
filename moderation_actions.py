@@ -165,9 +165,11 @@ async def moderation_action_callback(update, context, owner_id=OWNER_ID):
 
     with connect() as conn:
         conn.execute(
-            "UPDATE moderation_action_cases SET status=? WHERE id=? AND status='pending'",
+            "UPDATE moderation_action_cases SET status=? WHERE id=? AND status='processing'",
             (action, case_id),
         )
+    from security_audit import log_security_event
+    log_security_event(chat.id, "moderation_" + action, case["reason"], query.from_user.id, target_id)
     await query.answer("အရေးယူမှု ပြီးပါပြီ။")
     try:
         await query.edit_message_text(
