@@ -133,21 +133,34 @@ async def verify_new_member(bot, chat, user):
         return
 
     token = secrets.token_hex(4)
+    left, right = secrets.randbelow(8) + 2, secrets.randbelow(8) + 2
+    answer = left + right
+    choices = {answer}
+    while len(choices) < 4:
+        choices.add(max(2, answer + secrets.choice([-5, -3, -2, -1, 1, 2, 3, 5])))
+    shuffled = list(choices)
+    secrets.SystemRandom().shuffle(shuffled)
     expires = time.time() + int(settings["timeout_seconds"])
     with connect() as conn:
         conn.execute(
-            """INSERT INTO member_verification_challenges(chat_id,user_id,token,expires_at,status)
-            VALUES(?,?,?,?, 'pending')
+            """INSERT INTO member_verification_challenges(chat_id,user_id,token,expires_at,status,answer,attempts)
+            VALUES(?,?,?,?, 'pending',?,0)
             ON CONFLICT(chat_id,user_id) DO UPDATE SET
-            token=excluded.token, expires_at=excluded.expires_at, status='pending'""",
-            (chat.id, user.id, token, expires),
+            token=excluded.token, expires_at=excluded.expires_at, status='pending',
+            answer=excluded.answer, attempts=0""",
+            (chat.id, user.id, token, expires, answer),
         )
-    keyboard = InlineKeyboardMarkup([[
-        InlineKeyboardButton("✅ I'm human — Verify", callback_data=f"verify:{chat.id}:{user.id}:{token}")
-    ]])
+    buttons = [
+        InlineKeyboardButton(str(value), callback_data=f"verify:{chat.id}:{user.id}:{token}:{value}")
+        for value in shuffled
+    ]
+    keyboard = InlineKeyboardMarkup([buttons[:2], buttons[2:]])
+    from security_audit import log_security_event
+    log_security_event(chat.id, "verification_challenge_created", "Arithmetic CAPTCHA issued", 0, user.id)
     await bot.send_message(
         chat.id,
-        f"🧩 {user.mention_html()} မင်္ဂလာပါ။ Group ထဲတွင် စာပို့နိုင်ရန် အောက်က Verify ခလုတ်ကို နှိပ်ပါ။\n"
+        f"🧩 {user.mention_html()} မင်္ဂလာပါ။ အောက်ပါ မေးခွန်းကို ဖြေပြီး Verify လုပ်ပါ။\n"
+        f"<b>{left} + {right} = ?</b>\n"
         f"⏱ အချိန်: {int(settings['timeout_seconds'])} စက္ကန့်",
         reply_markup=keyboard,
         parse_mode="HTML",
@@ -181,6 +194,8 @@ async def verification_callback(update, context):
                 "UPDATE member_verification_challenges SET status='expired' WHERE chat_id=? AND user_id=?",
                 (chat_id, target_id),
             )
+            from security_audit import log_security_event
+            log_security_event(chat_id, "verification_expired", "Verification timeout", 0, target_id)
             await query.answer("အချိန်ကုန်သွားပါပြီ။ Admin ကို ဆက်သွယ်ပါ။", show_alert=True)
             return
         if choice != int(row["answer"]):
@@ -191,6 +206,8 @@ async def verification_callback(update, context):
                 (attempts, status, chat_id, target_id, token),
             )
             if status == "review":
+                from security_audit import log_security_event
+                log_security_event(chat_id, "verification_review_required", "Five incorrect CAPTCHA attempts", 0, target_id)
                 await query.answer("အဖြေ ၅ ကြိမ်မှားနေပါတယ်။ Admin စစ်ဆေးရန်လိုပါသည်။", show_alert=True)
                 try:
                     await query.edit_message_text("⚠️ Verification မအောင်မြင်ပါ။ Admin ကို ဆက်သွယ်ပါ။")
@@ -210,6 +227,8 @@ async def verification_callback(update, context):
                 "UPDATE member_verification_challenges SET status='verified' WHERE chat_id=? AND user_id=? AND token=?",
                 (chat_id, target_id, token),
             )
+        from security_audit import log_security_event
+        log_security_event(chat_id, "verification_passed", "Arithmetic CAPTCHA passed", target_id, target_id)
         await query.answer("အတည်ပြုပြီးပါပြီ။")
         try:
             await query.edit_message_text(f"✅ {user.mention_html()} Verification အောင်မြင်ပါပြီ။", parse_mode="HTML")
