@@ -86,6 +86,17 @@ class DatabaseAdapterTests(unittest.TestCase):
         self.assertEqual(params, (-100123, "spam"))
         self.assertEqual(cur.lastrowid, 42)
 
+    def test_protection_settings_insert_does_not_request_nonexistent_id(self):
+        raw = FakeRawConnection()
+        db = Connection(raw)
+        db.execute(
+            "INSERT INTO pro_protection_settings(chat_id) VALUES(?)",
+            (-100123,),
+        )
+        sql, params = raw.calls[-1]
+        self.assertNotIn("RETURNING id", sql.upper())
+        self.assertEqual(params, (-100123,))
+
 
     def test_all_module_schemas_use_postgres_compatible_sql(self):
         class CaptureRaw:
@@ -302,4 +313,4 @@ class ProProtectionRuleTests(unittest.TestCase):
         self.assertTrue({
             "pro_protection_settings", "pro_member_access",
             "pro_content_locks", "pro_emergency_state",
-        }.issubset(set(SERIAL_TABLES)))
+        }.isdisjoint(set(SERIAL_TABLES)))
