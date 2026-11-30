@@ -23,6 +23,7 @@ from advanced_security import (init_advanced_security, media_lock_command, media
 from member_verification import (init_member_verification, verification_command, verification_timeout_command, verify_new_member, verification_callback)
 from security_audit import (init_security_audit, security_logs_command, security_health_command, verification_pending_command, verification_admin_callback)
 from report_abuse import init_report_abuse, report_risk_command
+from protection_suite import (init_protection_suite, protection_command, member_access_command, content_lock_command, enforce_content_locks, enforce_protection, enforce_edit_guard, emergency_command)
 from group_features import init_group_features, set_rules_command, rules_command, lock_command, unlock_command
 from owner_control import (init_owner_control, owner_command, owner_callback,
                            get_user_restrictions, owner_ban_command, owner_unban_command)
@@ -2186,6 +2187,10 @@ async def post_init(app):
         ("stats", "Show group reply statistics"),
         ("backup", "Owner: download database backup"),
         ("security", "Toggle group security"),
+        ("protection", "Configure Pro Max anti-flood / scam / spam"),
+        ("memberaccess", "Admin: whitelist or blacklist a member"),
+        ("contentlock", "Lock contact, location, poll or game"),
+        ("emergency", "Emergency group lockdown / restore"),
         ("forwardlock", "Toggle forwarded-message lock"),
         ("servicemsg", "Configure join/leave/pin service notice cleanup"),
         ("antilink", "Delete unauthorized links"),
@@ -2249,6 +2254,7 @@ def main():
     init_member_verification()
     init_security_audit()
     init_report_abuse()
+    init_protection_suite()
     init_member_features()
     init_group_features()
     init_owner_control()
@@ -2382,6 +2388,10 @@ def main():
     app.add_handler(CommandHandler("setwarnlimit", set_warn_limit_command))
     app.add_handler(CommandHandler("setwarnaction", set_warn_action_command))
     app.add_handler(CommandHandler("security", security_command))
+    app.add_handler(CommandHandler("protection", protection_command))
+    app.add_handler(CommandHandler("memberaccess", member_access_command))
+    app.add_handler(CommandHandler("contentlock", content_lock_command))
+    app.add_handler(CommandHandler("emergency", emergency_command))
     app.add_handler(CommandHandler("antilink", antilink_command))
     app.add_handler(CommandHandler("antispam", antispam_command))
     app.add_handler(CommandHandler("forwardlock", forward_lock_command))
@@ -2417,11 +2427,15 @@ def main():
     app.add_handler(CallbackQueryHandler(panel_callback, pattern=r"^panel:"))
     app.add_handler(ChatMemberHandler(lambda u, ctx: monitor_member_change(u, ctx, OWNER_ID), ChatMemberHandler.CHAT_MEMBER))
     app.add_handler(ChatMemberHandler(bot_membership_update, ChatMemberHandler.MY_CHAT_MEMBER))
+    app.add_handler(MessageHandler(filters.ALL & ~filters.COMMAND, lambda u, ctx: enforce_content_locks(u, ctx, OWNER_ID), block=False), group=-5)
     app.add_handler(MessageHandler(filters.ALL & ~filters.COMMAND, lambda u, ctx: enforce_media_lock(u, ctx, OWNER_ID), block=False), group=-3)
     app.add_handler(MessageHandler(filters.ALL & ~filters.COMMAND, lambda u, ctx: enforce_service_message_cleanup(u, ctx, OWNER_ID), block=False), group=-4)
     app.add_handler(MessageHandler(filters.ALL & ~filters.COMMAND, lambda u, ctx: enforce_forward_lock(u, ctx, OWNER_ID), block=False), group=-2)
     app.add_handler(MessageHandler((filters.TEXT & ~filters.COMMAND) | filters.CAPTION, lambda u, ctx: moderate_content(u, ctx, OWNER_ID)), group=-2)
-    app.add_handler(MessageHandler(filters.ALL & ~filters.COMMAND, lambda u, ctx: moderate_message(u, ctx, OWNER_ID), block=False), group=-1)
+    app.add_handler(MessageHandler(filters.ALL & ~filters.COMMAND, lambda u, ctx: enforce_protection(u, ctx, OWNER_ID), block=False), group=-1)
+    app.add_handler(MessageHandler(filters.ALL & ~filters.COMMAND, lambda u, ctx: moderate_message(u, ctx, OWNER_ID), block=False), group=0)
+    app.add_handler(MessageHandler(filters.ALL & ~filters.COMMAND, lambda u, ctx: enforce_edit_guard(u, ctx, OWNER_ID), block=False), group=3)
+    app.add_handler(MessageHandler(filters.UpdateType.EDITED_MESSAGE, lambda u, ctx: enforce_edit_guard(u, ctx, OWNER_ID), block=False), group=-1)
     app.add_handler(MessageHandler(filters.StatusUpdate.NEW_CHAT_MEMBERS | filters.StatusUpdate.LEFT_CHAT_MEMBER, member_update), group=1)
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_text))
 
