@@ -22,7 +22,7 @@ def init_security_db():
             id INTEGER PRIMARY KEY AUTOINCREMENT, chat_id INTEGER NOT NULL,
             actor_id INTEGER NOT NULL, target_id INTEGER NOT NULL,
             action TEXT NOT NULL, created_at REAL NOT NULL)""")
-        c.execute("""CREATE TABLE IF NOT EXISTS owner_cases(
+        c.execute("""CREATE TABLE IF NOT EXISTS fake_admin_alerts(\n            chat_id BIGINT NOT NULL, user_id BIGINT NOT NULL, alerted_at DOUBLE PRECISION NOT NULL,\n            PRIMARY KEY(chat_id,user_id))""")\n        c.execute("""CREATE TABLE IF NOT EXISTS owner_cases(
             id INTEGER PRIMARY KEY AUTOINCREMENT, chat_id INTEGER NOT NULL,
             actor_id INTEGER NOT NULL, target_id INTEGER NOT NULL,
             action TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending',
@@ -125,6 +125,31 @@ async def moderate_message(update, context, owner_id):
         member = await context.bot.get_chat_member(chat.id, user.id)
         if is_admin_member(member): return
     except Exception: return
+    # Alert-only impersonation heuristic: role-like display names are not proof of intent.
+    identity = " ".join([user.full_name or "", user.username or ""]).casefold()
+    role_terms = ("admin", "administrator", "moderator", "mod team", "owner", "official", "support team", "security team")
+    if any(term in identity for term in role_terms):
+        now = time.time()
+        with _db() as c:
+            prior = c.execute("SELECT alerted_at FROM fake_admin_alerts WHERE chat_id=? AND user_id=?", (chat.id, user.id)).fetchone()
+            if not prior or now - float(prior["alerted_at"]) >= 1800:
+                c.execute("""INSERT INTO fake_admin_alerts(chat_id,user_id,alerted_at) VALUES(?,?,?)
+                    ON CONFLICT(chat_id,user_id) DO UPDATE SET alerted_at=excluded.alerted_at""", (chat.id,user.id,now))
+                should_alert = True
+            else:
+                should_alert = False
+        if should_alert:
+            try:
+                from security_audit import log_security_event
+                log_security_event(chat.id, "possible_admin_impersonation", "Role-like display name; admin review required", 0, user.id)
+                await context.bot.send_message(chat.id,
+                    f"⚠️ <b>Admin အယောင်ဆောင်မှု ဖြစ်နိုင်ခြေ သတိပေးချက်</b>\\n"
+                    f"အကောင့်: {user.full_name} (@{user.username or 'မရှိ'})\\n"
+                    f"ID: <code>{user.id}</code>\\n"
+                    "ဒီအကောင့်ဟာ Group Admin မဟုတ်ပါ။ နာမည်တစ်ခုတည်းနဲ့ အတည်မပြုနိုင်တဲ့အတွက် Admin များ စစ်ဆေးပေးပါ။",
+                    parse_mode="HTML")
+            except Exception:
+                pass
     body = msg.text or msg.caption or ""
     entities = list(msg.entities or []) + list(msg.caption_entities or [])
     reason = None
