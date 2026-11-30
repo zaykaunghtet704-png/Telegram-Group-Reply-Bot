@@ -1243,7 +1243,9 @@ async def panel_callback(update, context):
             "/verifytime 120 — Verify လုပ်ရန် အချိန်သတ်မှတ်\n"
             "/verifypending — Pending Member စာရင်း / Admin Approve\n"
             "/securitylogs 10 — နောက်ဆုံး Security Events\n"
-            "/securityhealth — Bot Admin Permission စစ်ရန်\n\n"
+            "/securityhealth — Bot Admin Permission စစ်ရန်\n"
+            "/reportrisk — Report Command Abuse Risk မှတ်တမ်းကြည့်ရန်\n"
+            "/reports — Open Reports ကြည့်ရန်\n\n"
             "CAPTCHA: ဂဏန်းပေါင်းမေးခွန်း ၄ ခုရွေးချယ်မှု။ ၅ ကြိမ်မှားလျှင် Admin Review သို့ပို့မည်။\n"
             "မှတ်ချက်: Verification မအောင်မြင်လျှင် Auto-Ban မလုပ်ပါ။"
         )
