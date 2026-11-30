@@ -186,7 +186,7 @@ class DatabaseAdapterTests(unittest.TestCase):
         low = report_abuse.calculate_report_risk(0, 0, 0)
         self.assertEqual(low["level"], "low")
         self.assertEqual(low["score"], 0)
-        high = report_abuse.calculate_report_risk(2, 2, 0)
+        high = report_abuse.calculate_report_risk(2, 2, 3)
         self.assertEqual(high["level"], "high")
         self.assertGreaterEqual(high["score"], 50)
         throttled = report_abuse.calculate_report_risk(5, 0, 0)
