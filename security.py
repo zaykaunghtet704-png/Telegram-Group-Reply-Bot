@@ -147,9 +147,9 @@ async def moderate_message(update, context, owner_id):
                 from security_audit import log_security_event
                 log_security_event(chat.id, "possible_admin_impersonation", "Role-like display name; admin review required", 0, user.id)
                 await context.bot.send_message(chat.id,
-                    f"⚠️ <b>Admin အယောင်ဆောင်မှု ဖြစ်နိုင်ခြေ သတိပေးချက်</b>\\n"
-                    f"အကောင့်: {html.escape(user.full_name)} (@{html.escape(user.username or 'မရှိ')})\\n"
-                    f"ID: <code>{user.id}</code>\\n"
+                    f"⚠️ <b>Admin အယောင်ဆောင်မှု ဖြစ်နိုင်ခြေ သတိပေးချက်</b>\n"
+                    f"အကောင့်: {html.escape(user.full_name)} (@{html.escape(user.username or 'မရှိ')})\n"
+                    f"ID: <code>{user.id}</code>\n"
                     "ဒီအကောင့်ဟာ Group Admin မဟုတ်ပါ။ နာမည်တစ်ခုတည်းနဲ့ အတည်မပြုနိုင်တဲ့အတွက် Admin များ စစ်ဆေးပေးပါ။",
                     parse_mode="HTML")
             except Exception:
