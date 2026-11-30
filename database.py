@@ -23,7 +23,7 @@ SERIAL_TABLES = {
 MIGRATION_TABLES = (
     "pro_protection_settings", "pro_member_access", "pro_content_locks", "pro_emergency_state",
     "settings", "replies", "usage", "known_users", "known_groups",
-    "security_settings", "blocked_words", "raid_actions", "owner_cases", "fake_admin_alerts",
+    "security_settings", "blocked_words", "allowed_link_domains", "raid_actions", "owner_cases", "fake_admin_alerts",
     "moderation_action_cases", "security_audit_logs",
     "group_media_locks", "join_raid_events", "join_raid_config",
     "member_verification_settings", "member_verification_challenges", "report_abuse_signals", "forward_lock_settings", "service_message_settings",
