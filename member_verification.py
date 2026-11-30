@@ -1,0 +1,199 @@
+"""Button-based new-member verification for Telegram groups.
+
+New members are restricted only when an admin enables verification.
+Verification failures never trigger an automatic ban.
+"""
+import secrets
+import time
+
+from telegram import InlineKeyboardButton, InlineKeyboardMarkup, ChatPermissions
+from telegram.error import TelegramError
+
+from database import connect
+
+
+def init_member_verification():
+    with connect() as conn:
+        conn.execute("""CREATE TABLE IF NOT EXISTS member_verification_settings (
+            chat_id BIGINT PRIMARY KEY,
+            enabled INTEGER NOT NULL DEFAULT 0,
+            timeout_seconds INTEGER NOT NULL DEFAULT 120
+        )""")
+        conn.execute("""CREATE TABLE IF NOT EXISTS member_verification_challenges (
+            chat_id BIGINT NOT NULL,
+            user_id BIGINT NOT NULL,
+            token TEXT NOT NULL,
+            expires_at DOUBLE PRECISION NOT NULL,
+            status TEXT NOT NULL DEFAULT 'pending',
+            PRIMARY KEY(chat_id, user_id)
+        )""")
+
+
+async def _is_admin(update, context):
+    user, chat = update.effective_user, update.effective_chat
+    if not user or not chat or chat.type not in ("group", "supergroup"):
+        return False
+    try:
+        member = await context.bot.get_chat_member(chat.id, user.id)
+        return member.status in ("administrator", "creator")
+    except TelegramError:
+        return False
+
+
+async def verification_command(update, context):
+    if not await _is_admin(update, context):
+        await update.effective_message.reply_text("Group Admin များသာ အသုံးပြုနိုင်ပါတယ်။")
+        return
+    chat_id = update.effective_chat.id
+    args = [x.lower() for x in context.args]
+    if not args or args[0] == "status":
+        with connect() as conn:
+            conn.execute("INSERT INTO member_verification_settings(chat_id) VALUES(?) ON CONFLICT(chat_id) DO NOTHING", (chat_id,))
+            row = conn.execute("SELECT * FROM member_verification_settings WHERE chat_id=?", (chat_id,)).fetchone()
+        await update.effective_message.reply_text(
+            "🧩 MEMBER VERIFICATION\n"
+            f"Status: {'ON' if row['enabled'] else 'OFF'}\n"
+            f"Timeout: {row['timeout_seconds']} seconds\n"
+            "ဖွင့်/ပိတ်: /verify on|off\n"
+            "အချိန်ပြင်: /verifytime 120"
+        )
+        return
+    if len(args) == 1 and args[0] in ("on", "off"):
+        with connect() as conn:
+            conn.execute(
+                "INSERT INTO member_verification_settings(chat_id,enabled) VALUES(?,?) "
+                "ON CONFLICT(chat_id) DO UPDATE SET enabled=excluded.enabled",
+                (chat_id, int(args[0] == "on")),
+            )
+        await update.effective_message.reply_text("🧩 Member Verification " + ("ဖွင့်ပြီးပါပြီ။" if args[0] == "on" else "ပိတ်ပြီးပါပြီ။"))
+        return
+    await update.effective_message.reply_text("အသုံးပြုပုံ: /verify on|off သို့မဟုတ် /verify status")
+
+
+async def verification_timeout_command(update, context):
+    if not await _is_admin(update, context):
+        await update.effective_message.reply_text("Group Admin များသာ အသုံးပြုနိုင်ပါတယ်။")
+        return
+    if len(context.args) != 1 or not context.args[0].isdigit():
+        await update.effective_message.reply_text("အသုံးပြုပုံ: /verifytime 120 (30-600 စက္ကန့်)")
+        return
+    seconds = int(context.args[0])
+    if not 30 <= seconds <= 600:
+        await update.effective_message.reply_text("30 မှ 600 စက္ကန့်အတွင်း သတ်မှတ်ပါ။")
+        return
+    with connect() as conn:
+        conn.execute(
+            "INSERT INTO member_verification_settings(chat_id,timeout_seconds) VALUES(?,?) "
+            "ON CONFLICT(chat_id) DO UPDATE SET timeout_seconds=excluded.timeout_seconds",
+            (update.effective_chat.id, seconds),
+        )
+    await update.effective_message.reply_text(f"⏱ Verification အချိန်ကို {seconds} စက္ကန့် သတ်မှတ်ပြီးပါပြီ။")
+
+
+async def verify_new_member(bot, chat, user):
+    if not chat or not user or user.is_bot or chat.type not in ("group", "supergroup"):
+        return
+    with connect() as conn:
+        conn.execute("INSERT INTO member_verification_settings(chat_id) VALUES(?) ON CONFLICT(chat_id) DO NOTHING", (chat.id,))
+        settings = conn.execute("SELECT * FROM member_verification_settings WHERE chat_id=?", (chat.id,)).fetchone()
+    if not settings["enabled"]:
+        return
+    try:
+        member = await bot.get_chat_member(chat.id, user.id)
+        if member.status in ("administrator", "creator", "restricted"):
+            return
+        # Use the group's configured default permissions; never invent wider permissions.
+        permissions = chat.permissions
+        if permissions is None:
+            await bot.send_message(chat.id, "⚠️ Member Verification မစတင်နိုင်ပါ။ Group default permissions ကို မရရှိပါ။")
+            return
+        await bot.restrict_chat_member(chat.id, user.id, permissions=ChatPermissions(
+            can_send_messages=False,
+            can_send_audios=False,
+            can_send_documents=False,
+            can_send_photos=False,
+            can_send_videos=False,
+            can_send_video_notes=False,
+            can_send_voice_notes=False,
+            can_send_polls=False,
+            can_send_other_messages=False,
+            can_add_web_page_previews=False,
+        ))
+    except TelegramError:
+        # If Telegram permissions cannot be applied, do not pretend verification is active.
+        await bot.send_message(chat.id, f"⚠️ {user.mention_html()} ကို Verification restriction မလုပ်နိုင်ပါ။ Bot Admin permission စစ်ဆေးပါ။", parse_mode="HTML")
+        return
+
+    token = secrets.token_hex(4)
+    expires = time.time() + int(settings["timeout_seconds"])
+    with connect() as conn:
+        conn.execute(
+            """INSERT INTO member_verification_challenges(chat_id,user_id,token,expires_at,status)
+            VALUES(?,?,?,?, 'pending')
+            ON CONFLICT(chat_id,user_id) DO UPDATE SET
+            token=excluded.token, expires_at=excluded.expires_at, status='pending'""",
+            (chat.id, user.id, token, expires),
+        )
+    keyboard = InlineKeyboardMarkup([[
+        InlineKeyboardButton("✅ I'm human — Verify", callback_data=f"verify:{chat.id}:{user.id}:{token}")
+    ]])
+    await bot.send_message(
+        chat.id,
+        f"🧩 {user.mention_html()} မင်္ဂလာပါ။ Group ထဲတွင် စာပို့နိုင်ရန် အောက်က Verify ခလုတ်ကို နှိပ်ပါ။\n"
+        f"⏱ အချိန်: {int(settings['timeout_seconds'])} စက္ကန့်",
+        reply_markup=keyboard,
+        parse_mode="HTML",
+    )
+
+
+async def verification_callback(update, context):
+    query = update.callback_query
+    user = update.effective_user
+    if not query or not user:
+        return
+    try:
+        prefix, chat_raw, user_raw, token = query.data.split(":", 3)
+        chat_id, target_id = int(chat_raw), int(user_raw)
+    except (ValueError, AttributeError):
+        await query.answer("Verification data မမှန်ပါ။", show_alert=True)
+        return
+    if user.id != target_id:
+        await query.answer("ဒီ Verify ခလုတ်က အခြား Member အတွက်ပါ။", show_alert=True)
+        return
+    with connect() as conn:
+        row = conn.execute(
+            "SELECT * FROM member_verification_challenges WHERE chat_id=? AND user_id=?",
+            (chat_id, target_id),
+        ).fetchone()
+        if not row or row["token"] != token or row["status"] != "pending":
+            await query.answer("ဒီ Verification ကို အသုံးပြု၍မရတော့ပါ။", show_alert=True)
+            return
+        if time.time() > float(row["expires_at"]):
+            conn.execute(
+                "UPDATE member_verification_challenges SET status='expired' WHERE chat_id=? AND user_id=?",
+                (chat_id, target_id),
+            )
+            await query.answer("အချိန်ကုန်သွားပါပြီ။ Admin ကို ဆက်သွယ်ပါ။", show_alert=True)
+            return
+        conn.execute(
+            "UPDATE member_verification_challenges SET status='verified' WHERE chat_id=? AND user_id=? AND token=?",
+            (chat_id, target_id, token),
+        )
+    try:
+        chat = await context.bot.get_chat(chat_id)
+        permissions = chat.permissions
+        if permissions is None:
+            raise RuntimeError("Group default permissions unavailable")
+        await context.bot.restrict_chat_member(chat_id, target_id, permissions=permissions)
+        await query.answer("အတည်ပြုပြီးပါပြီ။")
+        try:
+            await query.edit_message_text(f"✅ {user.mention_html()} Verification အောင်မြင်ပါပြီ။", parse_mode="HTML")
+        except TelegramError:
+            pass
+    except (TelegramError, RuntimeError):
+        with connect() as conn:
+            conn.execute(
+                "UPDATE member_verification_challenges SET status='pending' WHERE chat_id=? AND user_id=? AND token=?",
+                (chat_id, target_id, token),
+            )
+        await query.answer("Group permission ပြန်ဖွင့်မရပါ။ Admin ကို ဆက်သွယ်ပါ။", show_alert=True)
