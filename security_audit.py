@@ -102,8 +102,7 @@ async def security_health_command(update, context):
     checks = [
         ("Bot Group Admin", is_admin),
         ("Delete Messages", bool(getattr(member, "can_delete_messages", False))),
-        ("Restrict Members (Mute / Verify)", bool(getattr(member, "can_restrict_members", False))),
-        ("Ban Members", bool(getattr(member, "can_restrict_members", False))),
+        ("Restrict / Ban Members (Mute / Verify / Ban)", bool(getattr(member, "can_restrict_members", False))),
     ]
     lines = ["🩺 <b>SECURITY HEALTH CHECK</b>", "━━━━━━━━━━━━━━━━━━━━"]
     for label, ok in checks:
