@@ -204,6 +204,36 @@ async def verify_new_member(bot, chat, user):
     )
 
 
+async def expire_verification_challenges(context):
+    """Expire timed-out challenges and notify each affected group once."""
+    now = time.time()
+    with connect() as conn:
+        rows = conn.execute(
+            """UPDATE member_verification_challenges
+            SET status='expired'
+            WHERE status='pending' AND expires_at<=?
+            RETURNING chat_id,user_id""",
+            (now,),
+        ).fetchall()
+    if not rows:
+        return
+    by_chat = {}
+    from security_audit import log_security_event
+    for row in rows:
+        chat_id = int(row["chat_id"])
+        by_chat[chat_id] = by_chat.get(chat_id, 0) + 1
+        log_security_event(chat_id, "verification_expired", "Verification timeout", 0, int(row["user_id"]))
+    for chat_id, count in by_chat.items():
+        try:
+            await context.bot.send_message(
+                chat_id,
+                f"⏱️ Verification အချိန်ကုန်သွားသော Member {count} ဦးရှိပါတယ်။ "
+                "Admin များက /verifypending မှာ စစ်ဆေးပေးပါ။",
+            )
+        except TelegramError:
+            pass
+
+
 async def verification_callback(update, context):
     query = update.callback_query
     user = update.effective_user
