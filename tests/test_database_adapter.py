@@ -271,3 +271,26 @@ class SecurityAuditExportTests(unittest.TestCase):
         self.assertEqual(rows[0][0], "id")
         self.assertEqual(rows[1][2], "test_event")
         self.assertEqual(rows[1][5], "line one, line two")
+
+
+class ProProtectionRuleTests(unittest.TestCase):
+    def test_emoji_detector(self):
+        from protection_suite import _is_emoji
+        self.assertTrue(_is_emoji("🔥"))
+        self.assertFalse(_is_emoji("A"))
+
+    def test_scam_shortener_signal(self):
+        from protection_suite import _scam_signal
+        self.assertTrue(_scam_signal("Please visit https://bit.ly/claim-now"))
+        self.assertFalse(_scam_signal("Hello everyone"))
+
+    def test_scam_phrase_requires_link(self):
+        from protection_suite import _scam_signal
+        self.assertFalse(_scam_signal("claim free crypto now"))
+
+    def test_protection_tables_registered_for_backup(self):
+        from database import MIGRATION_TABLES, SERIAL_TABLES
+        for table in ("pro_protection_settings", "pro_member_access",
+                      "pro_content_locks", "pro_emergency_state"):
+            self.assertIn(table, MIGRATION_TABLES)
+            self.assertIn(table, SERIAL_TABLES)
