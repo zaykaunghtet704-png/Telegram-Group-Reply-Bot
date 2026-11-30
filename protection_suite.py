@@ -177,9 +177,16 @@ async def enforce_content_locks(update, context, owner_id=0):
     if not row or not row["locked"]: return
     try:
         if _admin(await context.bot.get_chat_member(chat.id,user.id)): return
+    except TelegramError:
+        return
+    try:
         await msg.delete()
+    except TelegramError:
+        return
+    try:
         await context.bot.send_message(chat.id,f"🔒 {MEDIA_LOCKS[kind][1]} ပို့ခြင်းကို ပိတ်ထားပါတယ်။")
-    except TelegramError: return
+    except TelegramError:
+        pass
     raise ApplicationHandlerStop
 
 
@@ -227,10 +234,15 @@ async def enforce_protection(update, context, owner_id=0):
     if not reason: return
     try:
         await msg.delete()
+    except TelegramError:
+        return
+    try:
         from moderation_actions import send_violation_panel
         await send_violation_panel(context.bot,chat.id,user,reason)
-        _log(chat.id,"protection_violation",reason,0,user.id)
-    except TelegramError: pass
+    except Exception:
+        pass
+    _log(chat.id,"protection_violation",reason,0,user.id)
+    raise ApplicationHandlerStop
 
 
 async def enforce_edit_guard(update, context, owner_id=0):
