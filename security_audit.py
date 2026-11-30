@@ -127,11 +127,11 @@ async def security_logs_command(update, context):
         stamp = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(float(row["created_at"])))
         detail = html.escape(str(row["details"])[:150])
         lines.append(
-            f"\\n<b>#{row['id']} {html.escape(str(row['event_type']))}</b> · {stamp}"
-            f"\\nActor: <code>{row['actor_id']}</code> · Target: <code>{row['target_id']}</code>"
-            + (f"\\n{detail}" if detail else "")
+            f"\n<b>#{row['id']} {html.escape(str(row['event_type']))}</b> · {stamp}"
+            f"\nActor: <code>{row['actor_id']}</code> · Target: <code>{row['target_id']}</code>"
+            + (f"\n{detail}" if detail else "")
         )
-    await msg.reply_text("\\n".join(lines), parse_mode="HTML", disable_web_page_preview=True)
+    await msg.reply_text("\n".join(lines), parse_mode="HTML", disable_web_page_preview=True)
 
 
 async def security_health_command(update, context):
