@@ -20,6 +20,7 @@ from security import init_security_db, get_security, set_security, moderate_mess
 from moderation import init_moderation_db, get_settings as get_moderation_settings, set_setting as set_moderation_setting, moderate_content, manual_warn, show_warnings, reset_warnings
 from moderation_actions import init_action_db, moderation_action_callback
 from advanced_security import (init_advanced_security, media_lock_command, media_locks_command, enforce_media_lock, track_join_raid, raid_guard_command)
+from member_verification import (init_member_verification, verification_command, verification_timeout_command, verify_new_member, verification_callback)
 from group_features import init_group_features, set_rules_command, rules_command, lock_command, unlock_command
 from owner_control import (init_owner_control, owner_command, owner_callback,
                            get_user_restrictions, owner_ban_command, owner_unban_command)
@@ -977,6 +978,11 @@ async def member_update(update, context):
             await track_join_raid(context.bot, chat, msg.new_chat_members)
         except Exception:
             logger.exception("Anti-raid join tracking failed: chat_id=%s", chat.id)
+        for joined_member in msg.new_chat_members:
+            try:
+                await verify_new_member(context.bot, chat, joined_member)
+            except Exception:
+                logger.exception("Member verification setup failed: chat_id=%s user_id=%s", chat.id, joined_member.id)
     if msg.left_chat_member:
         logger.info("Left-member service update received: chat_id=%s user_id=%s", chat.id, msg.left_chat_member.id)
     try:
@@ -2060,6 +2066,7 @@ def main():
     init_moderation_db()
     init_action_db()
     init_advanced_security()
+    init_member_verification()
     init_member_features()
     init_group_features()
     init_owner_control()
@@ -2201,6 +2208,8 @@ def main():
     app.add_handler(CommandHandler("medialock", media_lock_command))
     app.add_handler(CommandHandler("medialocks", media_locks_command))
     app.add_handler(CommandHandler("raidguard", raid_guard_command))
+    app.add_handler(CommandHandler("verify", verification_command))
+    app.add_handler(CommandHandler("verifytime", verification_timeout_command))
     app.add_handler(CommandHandler("learned", learned_list_command))
     app.add_handler(CommandHandler("forgetlearned", forget_learned_command))
     app.add_handler(CommandHandler("setlearnthreshold", set_learn_threshold))
@@ -2210,6 +2219,7 @@ def main():
     app.add_handler(CommandHandler("importsqlite", import_sqlite_command))
     app.add_handler(CallbackQueryHandler(owner_security_callback, pattern=r"^raid:"))
     app.add_handler(CallbackQueryHandler(moderation_action_callback, pattern=r"^modact:"))
+    app.add_handler(CallbackQueryHandler(verification_callback, pattern=r"^verify:"))
     app.add_handler(CallbackQueryHandler(lambda u, c: owner_callback(u, c, OWNER_ID), pattern=r"^owner:"))
     app.add_handler(CallbackQueryHandler(panel_callback, pattern=r"^panel:"))
     app.add_handler(ChatMemberHandler(lambda u, ctx: monitor_member_change(u, ctx, OWNER_ID), ChatMemberHandler.CHAT_MEMBER))
