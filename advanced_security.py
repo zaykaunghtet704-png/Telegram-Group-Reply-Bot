@@ -98,6 +98,12 @@ async def media_lock_command(update, context):
             locked=excluded.locked, updated_by=excluded.updated_by, updated_at=excluded.updated_at""",
             (chat.id, kind, locked, update.effective_user.id, time.time()),
         )
+    from security_audit import log_security_event
+    log_security_event(
+        chat.id, "media_lock_changed",
+        f"{kind} {'locked' if locked else 'unlocked'}",
+        update.effective_user.id, 0,
+    )
     label = MEDIA_TYPES[kind][1]
     await msg.reply_text(("🔒 " if locked else "🔓 ") + label + (" ပိတ်ထားပါပြီ။" if locked else " ပြန်ဖွင့်ပြီးပါပြီ။"))
 
@@ -182,6 +188,12 @@ async def track_join_raid(bot, chat, members):
         if count < int(cfg["threshold"]) or now - float(cfg["last_alert"]) < int(cfg["window_seconds"]):
             return
         conn.execute("UPDATE join_raid_config SET last_alert=? WHERE chat_id=?", (now, chat.id))
+    from security_audit import log_security_event
+    log_security_event(
+        chat.id, "anti_raid_alert",
+        f"{count} joins in {int(cfg['window_seconds'])} seconds",
+        0, 0,
+    )
     try:
         await bot.send_message(
             chat.id,
