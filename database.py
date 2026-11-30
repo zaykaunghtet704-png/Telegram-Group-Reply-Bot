@@ -17,7 +17,7 @@ DATABASE_URL = os.getenv("DATABASE_URL", "").strip()
 SERIAL_TABLES = {
     "replies", "blocked_words", "raid_actions",
     "owner_cases", "warnings", "moderation_action_cases", "security_audit_logs",
-    "join_raid_events", "learned_pairs", "member_notes", "member_reports",
+    "join_raid_events", "report_abuse_signals", "learned_pairs", "member_notes", "member_reports",
     "owner_action_logs", "love_reports", "love_deliveries",
 }
 MIGRATION_TABLES = (
