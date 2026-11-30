@@ -17,7 +17,7 @@ DATABASE_URL = os.getenv("DATABASE_URL", "").strip()
 SERIAL_TABLES = {
     "replies", "blocked_words", "raid_actions",
     "owner_cases", "fake_admin_alerts", "warnings", "moderation_action_cases", "security_audit_logs",
-    "join_raid_events", "report_abuse_signals", "forward_lock_settings", "service_message_settings", "service_message_settings", "learned_pairs", "member_notes", "member_reports",
+    "join_raid_events", "report_abuse_signals", "forward_lock_settings", "service_message_settings", "learned_pairs", "member_notes", "member_reports",
     "owner_action_logs", "love_reports", "love_deliveries",
 }
 MIGRATION_TABLES = (
@@ -25,7 +25,7 @@ MIGRATION_TABLES = (
     "security_settings", "blocked_words", "raid_actions", "owner_cases", "fake_admin_alerts",
     "moderation_action_cases", "security_audit_logs",
     "group_media_locks", "join_raid_events", "join_raid_config",
-    "member_verification_settings", "member_verification_challenges", "report_abuse_signals", "forward_lock_settings",
+    "member_verification_settings", "member_verification_challenges", "report_abuse_signals", "forward_lock_settings", "service_message_settings",
     "moderation_settings", "warnings", "learning_settings", "learned_pairs",
     "learn_pending", "member_profiles", "member_notes", "member_reports", "group_rules",
     "owner_settings", "owner_action_logs", "owner_bans", "love_profiles", "love_channels", "love_group_settings", "love_dm_subscribers", "love_likes", "love_blocks", "love_reports", "love_deliveries",
