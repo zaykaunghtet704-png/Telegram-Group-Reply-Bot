@@ -177,11 +177,13 @@ class DatabaseAdapterTests(unittest.TestCase):
             "member_verification_challenges",
             "report_abuse_signals",
             "forward_lock_settings",
+            "fake_admin_alerts",
         }
         self.assertTrue(expected.issubset(set(database.MIGRATION_TABLES)))
         self.assertIn("security_audit_logs", database.SERIAL_TABLES)
         self.assertIn("forward_lock_settings", database.MIGRATION_TABLES)
         self.assertIn("forward_lock_settings", database.SERIAL_TABLES)
+        self.assertIn("fake_admin_alerts", database.SERIAL_TABLES)
         self.assertIn("join_raid_events", database.SERIAL_TABLES)
         self.assertIn("report_abuse_signals", database.SERIAL_TABLES)
 
@@ -240,3 +242,14 @@ class ForwardLockTests(unittest.TestCase):
         message.forward_origin = None
         message.forward_from_chat = object()
         self.assertTrue(security.is_forwarded_message(message))
+
+
+class TempBanDurationTests(unittest.TestCase):
+    def test_tempban_duration_parser(self):
+        from bot import parse_ban_duration
+        self.assertEqual(parse_ban_duration("10m"), 600)
+        self.assertEqual(parse_ban_duration("2h"), 7200)
+        self.assertEqual(parse_ban_duration("1d"), 86400)
+        self.assertIsNone(parse_ban_duration("30s"))
+        self.assertIsNone(parse_ban_duration("31d"))
+        self.assertIsNone(parse_ban_duration("abc"))
