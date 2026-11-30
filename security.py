@@ -99,6 +99,23 @@ def _domain_allowed(domain, allowlist):
 def is_admin_member(member):
     return member.status in ("administrator", "creator")
 
+
+def count_message_mentions(body, entities):
+    """Count distinct explicit mentions without double-counting entity/@username pairs."""
+    found = set()
+    text = body or ""
+    for entity in entities or []:
+        kind = getattr(entity, "type", "")
+        if kind == "text_mention":
+            target = getattr(entity, "user", None)
+            if target:
+                found.add(("id", target.id))
+        elif kind == "mention":
+            found.add(("name", text[entity.offset:entity.offset + entity.length].casefold()))
+    for username in re.findall(r"(?<![A-Za-z0-9_])@[A-Za-z0-9_]{5,32}", text):
+        found.add(("name", username.casefold()))
+    return len(found)
+
 async def moderate_message(update, context, owner_id):
     msg, chat, user = update.effective_message, update.effective_chat, update.effective_user
     if not msg or not chat or chat.type not in ("group", "supergroup") or not user or user.is_bot or (owner_id and user.id == owner_id): return
@@ -120,6 +137,8 @@ async def moderate_message(update, context, owner_id):
             words = [row["word"] for row in c.execute("SELECT word FROM blocked_words WHERE chat_id=?", (chat.id,)).fetchall()]
         normalized = " ".join(body.casefold().split())
         if any(word and word in normalized for word in words): reason = "ခွင့်မပြုထားသော စာသား ပါဝင်နေပါသည်"
+    if not reason and cfg["anti_spam"] and count_message_mentions(body, entities) >= 5:
+        reason = "အဖွဲ့ဝင်များကို အများအပြား Mention ခေါ်ခြင်း (Mention Spam)"
     if not reason and cfg["anti_spam"]:
         now, key = time.time(), (chat.id, user.id)
         flood = FLOOD_WINDOW[key]
