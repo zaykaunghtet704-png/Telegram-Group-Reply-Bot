@@ -86,16 +86,21 @@ class DatabaseAdapterTests(unittest.TestCase):
         self.assertEqual(params, (-100123, "spam"))
         self.assertEqual(cur.lastrowid, 42)
 
-    def test_protection_settings_insert_does_not_request_nonexistent_id(self):
-        raw = FakeRawConnection()
-        db = Connection(raw)
-        db.execute(
-            "INSERT INTO pro_protection_settings(chat_id) VALUES(?)",
-            (-100123,),
+    def test_composite_key_tables_do_not_request_nonexistent_id(self):
+        cases = (
+            ("pro_protection_settings", "INSERT INTO pro_protection_settings(chat_id) VALUES(?)", (-100123,)),
+            ("fake_admin_alerts", "INSERT INTO fake_admin_alerts(chat_id,user_id,alerted_at) VALUES(?,?,?)", (-100123, 1, 123.0)),
+            ("forward_lock_settings", "INSERT INTO forward_lock_settings(chat_id,enabled) VALUES(?,?)", (-100123, 1)),
+            ("service_message_settings", "INSERT INTO service_message_settings(chat_id) VALUES(?)", (-100123,)),
         )
-        sql, params = raw.calls[-1]
-        self.assertNotIn("RETURNING id", sql.upper())
-        self.assertEqual(params, (-100123,))
+        for table, sql, params in cases:
+            with self.subTest(table=table):
+                raw = FakeRawConnection()
+                db = Connection(raw)
+                db.execute(sql, params)
+                statement, actual_params = raw.calls[-1]
+                self.assertNotIn("RETURNING id", statement.upper())
+                self.assertEqual(actual_params, params)
 
 
     def test_all_module_schemas_use_postgres_compatible_sql(self):
@@ -200,10 +205,10 @@ class DatabaseAdapterTests(unittest.TestCase):
         self.assertTrue(expected.issubset(set(database.MIGRATION_TABLES)))
         self.assertIn("security_audit_logs", database.SERIAL_TABLES)
         self.assertIn("forward_lock_settings", database.MIGRATION_TABLES)
-        self.assertIn("forward_lock_settings", database.SERIAL_TABLES)
+        self.assertNotIn("forward_lock_settings", database.SERIAL_TABLES)
         self.assertIn("service_message_settings", database.MIGRATION_TABLES)
-        self.assertIn("service_message_settings", database.SERIAL_TABLES)
-        self.assertIn("fake_admin_alerts", database.SERIAL_TABLES)
+        self.assertNotIn("service_message_settings", database.SERIAL_TABLES)
+        self.assertNotIn("fake_admin_alerts", database.SERIAL_TABLES)
         self.assertIn("join_raid_events", database.SERIAL_TABLES)
         self.assertIn("report_abuse_signals", database.SERIAL_TABLES)
 
