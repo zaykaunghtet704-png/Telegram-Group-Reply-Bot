@@ -215,10 +215,12 @@ async def monitor_member_change(update, context, owner_id):
     if not (removal or demotion): return
     action="member removal" if removal else "admin demotion"
     now=time.time()
+    # Read group security settings before opening the event-write transaction.
+    # get_security() opens its own pooled connection.
+    cfg=get_security(chat.id)
     with _db() as c:
         c.execute("INSERT INTO raid_actions(chat_id,actor_id,target_id,action,created_at) VALUES(?,?,?,?,?)",(chat.id,actor.id,target.id,action,now))
         c.execute("DELETE FROM raid_actions WHERE created_at<?",(now-120,))
-        cfg=get_security(chat.id)
         if not cfg["enabled"]: return
         n=c.execute("SELECT COUNT(*) n FROM raid_actions WHERE chat_id=? AND actor_id=? AND created_at>=?",(chat.id,actor.id,now-60)).fetchone()["n"]
         if n < cfg["raid_limit"]: return
