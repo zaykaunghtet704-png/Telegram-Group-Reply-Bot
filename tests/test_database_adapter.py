@@ -263,7 +263,7 @@ class SecurityAuditExportTests(unittest.TestCase):
             "id": 12, "created_at": 0, "event_type": "test_event",
             "actor_id": 34, "target_id": 56, "details": "line one, line two"
         }])
-        self.assertTrue(payload.startswith(bytes([239, 187, 191]))
+        self.assertTrue(payload.startswith(bytes([239, 187, 191])))
         rows = list(csv.reader(StringIO(payload.decode("utf-8-sig"))))
         self.assertEqual(rows[0][0], "id")
         self.assertEqual(rows[1][2], "test_event")
