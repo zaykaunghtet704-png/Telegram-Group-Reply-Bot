@@ -16,6 +16,7 @@ import rpg
 import advanced_security
 import member_verification
 import security_audit
+import report_abuse
 from database import Connection
 
 
@@ -139,6 +140,7 @@ class DatabaseAdapterTests(unittest.TestCase):
             advanced_security.init_advanced_security()
             member_verification.init_member_verification()
             security_audit.init_security_audit()
+            report_abuse.init_report_abuse()
 
         statements = [
             sql
@@ -172,10 +174,24 @@ class DatabaseAdapterTests(unittest.TestCase):
             "join_raid_config",
             "member_verification_settings",
             "member_verification_challenges",
+            "report_abuse_signals",
         }
         self.assertTrue(expected.issubset(set(database.MIGRATION_TABLES)))
         self.assertIn("security_audit_logs", database.SERIAL_TABLES)
         self.assertIn("join_raid_events", database.SERIAL_TABLES)
+        self.assertIn("report_abuse_signals", database.SERIAL_TABLES)
+
+
+    def test_report_abuse_risk_scoring_and_throttle(self):
+        low = report_abuse.calculate_report_risk(0, 0, 0)
+        self.assertEqual(low["level"], "low")
+        self.assertEqual(low["score"], 0)
+        high = report_abuse.calculate_report_risk(2, 2, 0)
+        self.assertEqual(high["level"], "high")
+        self.assertGreaterEqual(high["score"], 50)
+        throttled = report_abuse.calculate_report_risk(5, 0, 0)
+        self.assertTrue(throttled["blocked"])
+        self.assertEqual(throttled["level"], "medium")
 
     def test_legacy_pragma_returns_sqlite_compatible_rows(self):
         raw = FakeRawConnection()
