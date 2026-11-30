@@ -23,7 +23,10 @@ def init_security_db():
             id INTEGER PRIMARY KEY AUTOINCREMENT, chat_id INTEGER NOT NULL,
             actor_id INTEGER NOT NULL, target_id INTEGER NOT NULL,
             action TEXT NOT NULL, created_at REAL NOT NULL)""")
-        c.execute("""CREATE TABLE IF NOT EXISTS fake_admin_alerts(\n            chat_id BIGINT NOT NULL, user_id BIGINT NOT NULL, alerted_at DOUBLE PRECISION NOT NULL,\n            PRIMARY KEY(chat_id,user_id))""")\n        c.execute("""CREATE TABLE IF NOT EXISTS owner_cases(
+        c.execute("""CREATE TABLE IF NOT EXISTS fake_admin_alerts(
+            chat_id BIGINT NOT NULL, user_id BIGINT NOT NULL, alerted_at DOUBLE PRECISION NOT NULL,
+            PRIMARY KEY(chat_id,user_id))""")
+        c.execute("""CREATE TABLE IF NOT EXISTS owner_cases(
             id INTEGER PRIMARY KEY AUTOINCREMENT, chat_id INTEGER NOT NULL,
             actor_id INTEGER NOT NULL, target_id INTEGER NOT NULL,
             action TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending',
