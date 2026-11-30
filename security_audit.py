@@ -1,6 +1,10 @@
 """Security audit log and admin review tools for group verification."""
+import csv
 import html
 import time
+from io import BytesIO, StringIO
+
+from telegram import InputFile
 
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, ChatPermissions
 from telegram.error import TelegramError
@@ -55,30 +59,79 @@ async def security_logs_command(update, context):
     if not await _admin_for_chat(context.bot, chat.id, user.id):
         await msg.reply_text("Group Admin များသာ Security Logs ကြည့်နိုင်ပါတယ်။")
         return
-    limit = 10
-    if context.args:
-        if not context.args[0].isdigit() or not 1 <= int(context.args[0]) <= 20:
-            await msg.reply_text("အသုံးပြုပုံ: /securitylogs 10 (1-20)")
+
+    mode = (context.args[0].lower() if context.args else "10")
+    if mode == "export":
+        limit = 200
+        if len(context.args) > 1:
+            if not context.args[1].isdigit() or not 1 <= int(context.args[1]) <= 1000:
+                await msg.reply_text("အသုံးပြုပုံ: /securitylogs export 200 (1-1000)")
+                return
+            limit = int(context.args[1])
+        with connect() as conn:
+            rows = conn.execute(
+                "SELECT id,created_at,event_type,actor_id,target_id,details FROM security_audit_logs WHERE chat_id=? ORDER BY id DESC LIMIT ?",
+                (chat.id, limit),
+            ).fetchall()
+        if not rows:
+            await msg.reply_text("📋 Export လုပ်ရန် Security Logs မရှိသေးပါ။")
             return
-        limit = int(context.args[0])
-    with connect() as conn:
-        rows = conn.execute(
-            "SELECT * FROM security_audit_logs WHERE chat_id=? ORDER BY id DESC LIMIT ?",
-            (chat.id, limit),
-        ).fetchall()
-    if not rows:
-        await msg.reply_text("📋 Security Logs မရှိသေးပါ။")
+        output = StringIO()
+        writer = csv.writer(output)
+        writer.writerow(["id", "created_at_local", "event_type", "actor_id", "target_id", "details"])
+        for row in rows:
+            stamp = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(float(row["created_at"])))
+            writer.writerow([row["id"], stamp, row["event_type"], row["actor_id"], row["target_id"], row["details"]])
+        payload = BytesIO(output.getvalue().encode("utf-8-sig"))
+        payload.name = f"security_logs_{chat.id}.csv"
+        await context.bot.send_document(
+            chat_id=chat.id,
+            document=InputFile(payload, filename=payload.name),
+            caption=f"🛡️ Security Logs CSV · {len(rows)} records",
+        )
         return
-    lines = ["🛡️ <b>SECURITY AUDIT LOGS</b>"]
+
+    if mode == "search":
+        if len(context.args) < 2:
+            await msg.reply_text("အသုံးပြုပုံ: /securitylogs search keyword")
+            return
+        term = " ".join(context.args[1:]).strip()[:80]
+        pattern = f"%{term}%"
+        with connect() as conn:
+            rows = conn.execute(
+                """SELECT * FROM security_audit_logs WHERE chat_id=?
+                AND (LOWER(event_type) LIKE LOWER(?) OR LOWER(details) LIKE LOWER(?))
+                ORDER BY id DESC LIMIT 20""",
+                (chat.id, pattern, pattern),
+            ).fetchall()
+        heading = f"🔎 <b>SECURITY LOG SEARCH</b> · {html.escape(term)}"
+    else:
+        limit = 10
+        if context.args:
+            if not context.args[0].isdigit() or not 1 <= int(context.args[0]) <= 20:
+                await msg.reply_text("အသုံးပြုပုံ: /securitylogs 10 | search keyword | export 200")
+                return
+            limit = int(context.args[0])
+        with connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM security_audit_logs WHERE chat_id=? ORDER BY id DESC LIMIT ?",
+                (chat.id, limit),
+            ).fetchall()
+        heading = "🛡️ <b>SECURITY AUDIT LOGS</b>"
+
+    if not rows:
+        await msg.reply_text("📋 သက်ဆိုင်ရာ Security Logs မရှိသေးပါ။")
+        return
+    lines = [heading]
     for row in rows:
         stamp = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(float(row["created_at"])))
         detail = html.escape(str(row["details"])[:150])
         lines.append(
-            f"\n<b>#{row['id']} {html.escape(str(row['event_type']))}</b> · {stamp}"
-            f"\nActor: <code>{row['actor_id']}</code> · Target: <code>{row['target_id']}</code>"
-            + (f"\n{detail}" if detail else "")
+            f"\\n<b>#{row['id']} {html.escape(str(row['event_type']))}</b> · {stamp}"
+            f"\\nActor: <code>{row['actor_id']}</code> · Target: <code>{row['target_id']}</code>"
+            + (f"\\n{detail}" if detail else "")
         )
-    await msg.reply_text("\n".join(lines), parse_mode="HTML", disable_web_page_preview=True)
+    await msg.reply_text("\\n".join(lines), parse_mode="HTML", disable_web_page_preview=True)
 
 
 async def security_health_command(update, context):
