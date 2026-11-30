@@ -1211,14 +1211,22 @@ async def panel_callback(update, context):
     elif action == "securitycenter":
         sec = get_security(chat.id)
         mod = get_moderation_settings(chat.id)
+        from protection_suite import _settings as get_protection_settings
+        pro = get_protection_settings(chat.id)
         body = (
             "🛡️ SECURITY CENTER\n━━━━━━━━━━━━━━━━━━━━\n"
             f"Master Security: {'ON' if sec['enabled'] else 'OFF'}\n"
             f"Anti-Link: {'ON' if sec['anti_link'] else 'OFF'}\n"
-            f"Anti-Spam/Flood: {'ON' if sec['anti_spam'] else 'OFF'}\n"
+            f"Anti-Spam: {'ON' if sec['anti_spam'] else 'OFF'}\n"
+            f"Pro Protection: {'ON' if pro['enabled'] else 'OFF'}\n"
+            f"Flood / CAPS / Emoji / Scam / Rapid Edit: "
+            f"{pro['anti_flood']} / {pro['anti_caps']} / {pro['anti_emoji']} / {pro['anti_scam']} / {pro['edit_guard']}\n"
             f"Adult Text Filter: {'ON' if mod['adult_filter'] else 'OFF'}\n\n"
-            "Commands: /security on|off  /antilink on|off  /antispam on|off\n"
-            "Allowed domains: /allowlink domain.com"
+            "/protection status — အခြေအနေကြည့်ရန်\n"
+            "/protection on|off — Master Protection\n"
+            "/protection flood|caps|emoji|scam|edit on|off\n"
+            "/memberaccess allow|deny|remove USER_ID [reason]\n"
+            "/emergency on|off|status — Group Lockdown"
         )
         await q.edit_message_text(body, reply_markup=InlineKeyboardMarkup([
             [InlineKeyboardButton("🛡️ Master ON/OFF", callback_data="panel:security")],
@@ -1261,6 +1269,7 @@ async def panel_callback(update, context):
             "/lock — Group စာပို့ခွင့်အားလုံး Lock\n"
             "/unlock — Group စာပို့ခွင့် ပြန်ဖွင့်\n"
             "/medialocks — Media Lock အခြေအနေ\n"
+            "/contentlock contact|location|poll|game on|off — အပို Lock များ\n"
             "/forwardlock on|off|status — Forward စာများပိတ်/ဖွင့်\n"
             "/servicemsg join|leave|pin on|off — Service Notice ထိန်းချုပ်ရန်\n"
             "/medialock photo|video|sticker|gif|voice|audio|document|video_note on|off\n"
@@ -1270,7 +1279,9 @@ async def panel_callback(update, context):
             "/allowlink domain.com — ခွင့်ပြု Domain\n"
             "/allowedlinks — Domain စာရင်း\n"
             "/disallowlink domain.com — Domain ဖယ်ရန်\n\n"
-            "Media Lock ကို အမျိုးအစားအလိုက် သီးခြားပိတ်နိုင်ပါတယ်။"
+            "Media Lock ကို အမျိုးအစားအလိုက် သီးခြားပိတ်နိုင်ပါတယ်။\n"
+            "Emergency Lockdown: /emergency on|off (မူလ Permission ပြန်ထားပေးမည်)\n"
+            "Content Lock: Contact / Location / Poll / Game"
         )
         await q.edit_message_text(body, reply_markup=InlineKeyboardMarkup([
             [InlineKeyboardButton("⬅️ Main Menu", callback_data="panel:back")],
