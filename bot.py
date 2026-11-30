@@ -20,7 +20,7 @@ from security import init_security_db, get_security, set_security, moderate_mess
 from moderation import init_moderation_db, get_settings as get_moderation_settings, set_setting as set_moderation_setting, moderate_content, manual_warn, show_warnings, reset_warnings
 from moderation_actions import init_action_db, moderation_action_callback
 from advanced_security import (init_advanced_security, media_lock_command, media_locks_command, enforce_media_lock, track_join_raid, raid_guard_command)
-from member_verification import (init_member_verification, verification_command, verification_timeout_command, verify_new_member, verification_callback)
+from member_verification import (init_member_verification, verification_command, verification_timeout_command, verify_new_member, verification_callback, expire_verification_challenges)
 from security_audit import (init_security_audit, security_logs_command, security_health_command, verification_pending_command, verification_admin_callback)
 from report_abuse import init_report_abuse, report_risk_command
 from protection_suite import (init_protection_suite, protection_command, member_access_command, content_lock_command, enforce_content_locks, enforce_protection, enforce_edit_guard, emergency_command)
@@ -2088,6 +2088,16 @@ async def post_shutdown(app):
 
 
 async def post_init(app):
+    # Expire verification challenges on schedule; members stay restricted
+    # until they pass verification or an admin explicitly approves them.
+    if app.job_queue:
+        app.job_queue.run_repeating(
+            expire_verification_challenges,
+            interval=15,
+            first=15,
+            name="expire_member_verification_challenges",
+        )
+
     # The separate user account joins group voice chats when credentials are configured.
     await start_music()
 
