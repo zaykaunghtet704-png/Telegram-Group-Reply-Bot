@@ -188,6 +188,7 @@ class DatabaseAdapterTests(unittest.TestCase):
         expected = {
             "moderation_action_cases",
             "security_audit_logs",
+            "allowed_link_domains",
             "group_media_locks",
             "join_raid_events",
             "join_raid_config",
@@ -204,6 +205,8 @@ class DatabaseAdapterTests(unittest.TestCase):
         }
         self.assertTrue(expected.issubset(set(database.MIGRATION_TABLES)))
         self.assertIn("security_audit_logs", database.SERIAL_TABLES)
+        self.assertIn("allowed_link_domains", database.MIGRATION_TABLES)
+        self.assertNotIn("allowed_link_domains", database.SERIAL_TABLES)
         self.assertIn("forward_lock_settings", database.MIGRATION_TABLES)
         self.assertNotIn("forward_lock_settings", database.SERIAL_TABLES)
         self.assertIn("service_message_settings", database.MIGRATION_TABLES)
