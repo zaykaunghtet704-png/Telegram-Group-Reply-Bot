@@ -2442,7 +2442,7 @@ def main():
     app.add_handler(MessageHandler(filters.ALL & ~filters.COMMAND, lambda u, ctx: enforce_media_lock(u, ctx, OWNER_ID), block=False), group=-3)
     app.add_handler(MessageHandler(filters.ALL & ~filters.COMMAND, lambda u, ctx: enforce_service_message_cleanup(u, ctx, OWNER_ID), block=False), group=-4)
     app.add_handler(MessageHandler(filters.ALL & ~filters.COMMAND, lambda u, ctx: enforce_forward_lock(u, ctx, OWNER_ID), block=False), group=-2)
-    app.add_handler(MessageHandler((filters.TEXT & ~filters.COMMAND) | filters.CAPTION, lambda u, ctx: moderate_content(u, ctx, OWNER_ID)), group=-2)
+    app.add_handler(MessageHandler((filters.TEXT & ~filters.COMMAND) | filters.CAPTION, lambda u, ctx: moderate_content(u, ctx, OWNER_ID)), group=2)
     app.add_handler(MessageHandler(filters.ALL & ~filters.COMMAND, lambda u, ctx: enforce_protection(u, ctx, OWNER_ID)), group=-1)
     app.add_handler(MessageHandler(filters.ALL & ~filters.COMMAND, lambda u, ctx: moderate_message(u, ctx, OWNER_ID), block=False), group=0)
     app.add_handler(MessageHandler(filters.ALL & ~filters.COMMAND, lambda u, ctx: enforce_edit_guard(u, ctx, OWNER_ID)), group=1)
