@@ -170,7 +170,7 @@ async def enforce_content_locks(update, context, owner_id=0):
     if msg.contact: kind="contact"
     elif msg.location or msg.venue: kind="location"
     elif msg.poll: kind="poll"
-    elif msg.dice: kind="game"
+    elif msg.dice or msg.game: kind="game"
     if not kind: return
     with connect() as c:
         row=c.execute("SELECT locked FROM pro_content_locks WHERE chat_id=? AND kind=?", (chat.id,kind)).fetchone()
@@ -271,7 +271,11 @@ async def emergency_command(update, context):
             with connect() as c:
                 c.execute("INSERT INTO pro_emergency_state(chat_id,permissions_json,enabled_at,actor_id) VALUES(?,?,?,?)",
                           (chat.id,json.dumps(saved),time.time(),update.effective_user.id))
-            await context.bot.set_chat_permissions(chat.id,ChatPermissions(can_send_messages=False,can_send_audios=False,can_send_documents=False,can_send_photos=False,can_send_videos=False,can_send_video_notes=False,can_send_voice_notes=False,can_send_polls=False,can_send_other_messages=False,can_add_web_page_previews=False))
+            try:
+                await context.bot.set_chat_permissions(chat.id,ChatPermissions(can_send_messages=False,can_send_audios=False,can_send_documents=False,can_send_photos=False,can_send_videos=False,can_send_video_notes=False,can_send_voice_notes=False,can_send_polls=False,can_send_other_messages=False,can_add_web_page_previews=False))
+            except TelegramError:
+                with connect() as c: c.execute("DELETE FROM pro_emergency_state WHERE chat_id=?", (chat.id,))
+                raise
             _log(chat.id,"emergency_lockdown","Group default permissions locked",update.effective_user.id)
             await msg.reply_text("🚨 Emergency Mode ဖွင့်ပြီးပါပြီ။ Group ပို့ခွင့်များ ယာယီပိတ်ထားပါတယ်။")
         except (TelegramError,TypeError,ValueError) as exc:
