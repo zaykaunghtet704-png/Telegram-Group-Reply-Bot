@@ -1321,7 +1321,7 @@ async def panel_callback(update, context):
                 f"Active Warnings: {warning_count}\n"
                 f"Anti-Nuke events (24h): {raid_count}\n\n"
                 + ("\n".join(rows) if rows else "Security Audit မှတ်တမ်း မရှိသေးပါ။")
-                + "\n\nအသေးစိတ်: /securitylogs 10")
+                + "\n\nအသေးစိတ်: /securitylogs 10\nရှာရန်: /securitylogs search keyword\nCSV ထုတ်ရန်: /securitylogs export 200")
         await q.edit_message_text(body, reply_markup=InlineKeyboardMarkup([
             [InlineKeyboardButton("⬅️ Main Menu", callback_data="panel:back")],
         ]))
