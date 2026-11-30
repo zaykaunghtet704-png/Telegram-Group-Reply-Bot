@@ -21,6 +21,7 @@ from moderation import init_moderation_db, get_settings as get_moderation_settin
 from moderation_actions import init_action_db, moderation_action_callback
 from advanced_security import (init_advanced_security, media_lock_command, media_locks_command, enforce_media_lock, track_join_raid, raid_guard_command)
 from member_verification import (init_member_verification, verification_command, verification_timeout_command, verify_new_member, verification_callback)
+from security_audit import (init_security_audit, security_logs_command, verification_pending_command, verification_admin_callback)
 from group_features import init_group_features, set_rules_command, rules_command, lock_command, unlock_command
 from owner_control import (init_owner_control, owner_command, owner_callback,
                            get_user_restrictions, owner_ban_command, owner_unban_command)
@@ -2070,6 +2071,7 @@ def main():
     init_action_db()
     init_advanced_security()
     init_member_verification()
+    init_security_audit()
     init_member_features()
     init_group_features()
     init_owner_control()
@@ -2213,6 +2215,8 @@ def main():
     app.add_handler(CommandHandler("raidguard", raid_guard_command))
     app.add_handler(CommandHandler("verify", verification_command))
     app.add_handler(CommandHandler("verifytime", verification_timeout_command))
+    app.add_handler(CommandHandler("verifypending", verification_pending_command))
+    app.add_handler(CommandHandler("securitylogs", security_logs_command))
     app.add_handler(CommandHandler("learned", learned_list_command))
     app.add_handler(CommandHandler("forgetlearned", forget_learned_command))
     app.add_handler(CommandHandler("setlearnthreshold", set_learn_threshold))
@@ -2223,6 +2227,7 @@ def main():
     app.add_handler(CallbackQueryHandler(owner_security_callback, pattern=r"^raid:"))
     app.add_handler(CallbackQueryHandler(moderation_action_callback, pattern=r"^modact:"))
     app.add_handler(CallbackQueryHandler(verification_callback, pattern=r"^verify:"))
+    app.add_handler(CallbackQueryHandler(verification_admin_callback, pattern=r"^vadmin:"))
     app.add_handler(CallbackQueryHandler(lambda u, c: owner_callback(u, c, OWNER_ID), pattern=r"^owner:"))
     app.add_handler(CallbackQueryHandler(panel_callback, pattern=r"^panel:"))
     app.add_handler(ChatMemberHandler(lambda u, ctx: monitor_member_change(u, ctx, OWNER_ID), ChatMemberHandler.CHAT_MEMBER))
