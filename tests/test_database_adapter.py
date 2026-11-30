@@ -193,6 +193,22 @@ class DatabaseAdapterTests(unittest.TestCase):
         self.assertTrue(throttled["blocked"])
         self.assertEqual(throttled["level"], "medium")
 
+    def test_mention_spam_counts_distinct_mentions(self):
+        class Entity:
+            def __init__(self, kind, offset, length, user=None):
+                self.type, self.offset, self.length, self.user = kind, offset, length, user
+
+        body = "@alice @bobby @carol @david @emily"
+        entities = [
+            Entity("mention", 0, 6),
+            Entity("mention", 7, 6),
+            Entity("mention", 14, 6),
+            Entity("mention", 21, 6),
+            Entity("mention", 28, 6),
+        ]
+        self.assertEqual(security.count_message_mentions(body, entities), 5)
+        self.assertEqual(security.count_message_mentions("@alice hello", []), 1)
+
     def test_legacy_pragma_returns_sqlite_compatible_rows(self):
         raw = FakeRawConnection()
         db = Connection(raw)
