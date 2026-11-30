@@ -1,6 +1,5 @@
 import unittest
 import inspect
-import re
 from unittest.mock import patch
 
 from telegram.ext import CommandHandler
@@ -185,11 +184,9 @@ class DatabaseAdapterTests(unittest.TestCase):
         edit_guard = "enforce_edit_guard(u, ctx, OWNER_ID)), group=1"
         self.assertIn(join_handler, source)
         self.assertIn(edit_guard, source)
-        join_group = re.search(r"member_update\\), group=(-?\\d+)", source)
-        edit_group = re.search(r"enforce_edit_guard\\(u, ctx, OWNER_ID\\)\\), group=(-?\\d+)", source)
-        self.assertIsNotNone(join_group)
-        self.assertIsNotNone(edit_group)
-        self.assertLess(int(join_group.group(1)), int(edit_group.group(1)))
+        join_group = int(join_handler.rsplit("group=", 1)[1])
+        edit_group = int(edit_guard.rsplit("group=", 1)[1])
+        self.assertLess(join_group, edit_group)
 
     def test_relationship_post_delete_command_is_registered(self):
         handlers = relationship.relationship_handlers()
