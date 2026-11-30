@@ -363,6 +363,15 @@ async def start_menu_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
         "• Group Admin များက စည်းကမ်း၊ Lock / Unlock နှင့် Welcome / Goodbye ကို စီမံနိုင်သည်။\n\n"
         "👥 3. Member Tools\n"
         "• Member ID၊ Profile၊ AFK၊ ကိုယ်ပိုင် Notes နှင့် Admin ထံ Report ပို့ခြင်း။\n\n"
+        "🛡️ 3A. Pro Max Group Protection (Admin Commands)\n"
+        "• /protection status — Protection အခြေအနေကြည့်ရန်\n"
+        "• /protection on|off — Pro Protection Master ဖွင့်/ပိတ်\n"
+        "• /protection flood|caps|emoji|scam|edit on|off — ကာကွယ်မှုတစ်ခုချင်းစီ\n"
+        "• /memberaccess allow|deny|remove USER_ID [reason] — Member ခွင့်ပြု/တားမြစ်\n"
+        "• /contentlock contact|location|poll|game on|off — Content Lock\n"
+        "• /emergency on|off|status — အရေးပေါ် Group Lockdown\n"
+        "မှတ်ချက်: Pro Protection ကို ပုံမှန်အားဖြင့် OFF ထားပြီး Admin က ကိုယ်တိုင်ဖွင့်ရပါမယ်။\n"
+        "Scam/Fake Admin စစ်ဆေးမှုများသည် ခန့်မှန်းစနစ်ဖြစ်ပြီး Telegram native Report ကို Bot မမြင်နိုင်ပါ။\n\n"
         "💘 4. Relationship System (18+)\n"
         "• Private Chat မှ Profile ဖန်တီး/ပြင်ဆင်ပြီး သဘောတူညီချက်ဖြင့် Publish လုပ်နိုင်သည်။\n"
         "• Channel Join စစ်ဆေးမှု၊ Profile ရှာဖွေမှု၊ Like၊ Report၊ Block / Unblock ပါဝင်သည်။\n"
@@ -2200,6 +2209,8 @@ async def post_init(app):
         ("security", "Toggle group security"),
         ("protection", "Configure Pro Max anti-flood / scam / spam"),
         ("memberaccess", "Admin: whitelist or blacklist a member"),
+        ("contentlock", "Lock contact, location, poll or game"),
+        ("emergency", "Emergency group lockdown / restore"),
         ("contentlock", "Lock contact, location, poll or game"),
         ("emergency", "Emergency group lockdown / restore"),
         ("forwardlock", "Toggle forwarded-message lock"),
