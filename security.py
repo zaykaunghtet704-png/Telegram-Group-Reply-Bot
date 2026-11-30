@@ -237,3 +237,97 @@ async def owner_raid_decision(update, context, owner_id):
     keep_buttons = q.message.reply_markup if decision == "ban" and result.startswith("❌") else None
     await q.edit_message_text((q.message.text or "") + chr(10)*2 + result, reply_markup=keep_buttons)
     return True
+
+
+def init_forward_lock_db():
+    """Create opt-in per-group forwarded-message lock settings."""
+    with _db() as conn:
+        conn.execute("""CREATE TABLE IF NOT EXISTS forward_lock_settings (
+            chat_id BIGINT PRIMARY KEY,
+            enabled INTEGER NOT NULL DEFAULT 0,
+            updated_by BIGINT NOT NULL DEFAULT 0,
+            updated_at DOUBLE PRECISION NOT NULL DEFAULT 0
+        )""")
+
+
+def get_forward_lock(chat_id):
+    with _db() as conn:
+        row = conn.execute(
+            "SELECT enabled FROM forward_lock_settings WHERE chat_id=?", (chat_id,)
+        ).fetchone()
+    return bool(row["enabled"]) if row else False
+
+
+def set_forward_lock(chat_id, enabled, actor_id=0):
+    with _db() as conn:
+        conn.execute(
+            """INSERT INTO forward_lock_settings(chat_id,enabled,updated_by,updated_at)
+            VALUES(?,?,?,?) ON CONFLICT(chat_id) DO UPDATE SET
+            enabled=excluded.enabled,updated_by=excluded.updated_by,updated_at=excluded.updated_at""",
+            (chat_id, int(bool(enabled)), actor_id, time.time()),
+        )
+
+
+def is_forwarded_message(message):
+    """Support Telegram's modern forward_origin and legacy forward fields."""
+    return bool(
+        getattr(message, "forward_origin", None)
+        or getattr(message, "forward_from", None)
+        or getattr(message, "forward_from_chat", None)
+        or getattr(message, "forward_sender_name", None)
+        or getattr(message, "forward_date", None)
+    )
+
+
+async def forward_lock_command(update, context):
+    msg, chat, user = update.effective_message, update.effective_chat, update.effective_user
+    if not msg or not chat or chat.type not in ("group", "supergroup") or not user:
+        if msg:
+            await msg.reply_text("ဒီ command ကို Group ထဲမှာ သုံးပါ။")
+        return
+    try:
+        member = await context.bot.get_chat_member(chat.id, user.id)
+    except Exception:
+        await msg.reply_text("Admin အခွင့်အရေး စစ်ဆေးမရပါ။")
+        return
+    if not is_admin_member(member):
+        await msg.reply_text("Group Admin များသာ အသုံးပြုနိုင်ပါတယ်။")
+        return
+    if not context.args or context.args[0].lower() not in ("on", "off", "status"):
+        await msg.reply_text("အသုံးပြုပုံ: /forwardlock on|off|status")
+        return
+    mode = context.args[0].lower()
+    if mode == "status":
+        enabled = get_forward_lock(chat.id)
+        await msg.reply_text("📨 Forward Lock: " + ("ON 🔒" if enabled else "OFF 🔓"))
+        return
+    enabled = mode == "on"
+    set_forward_lock(chat.id, enabled, user.id)
+    from security_audit import log_security_event
+    log_security_event(chat.id, "forward_lock_changed", "enabled" if enabled else "disabled", user.id, 0)
+    await msg.reply_text("🔒 Forward စာများ ပိတ်ပြီးပါပြီ။" if enabled else "🔓 Forward စာများ ပြန်ခွင့်ပြုပြီးပါပြီ။")
+
+
+async def enforce_forward_lock(update, context, owner_id=0):
+    msg, chat, user = update.effective_message, update.effective_chat, update.effective_user
+    if not msg or not chat or chat.type not in ("group", "supergroup") or not user or user.is_bot:
+        return
+    if owner_id and user.id == owner_id:
+        return
+    if not get_forward_lock(chat.id) or not is_forwarded_message(msg):
+        return
+    try:
+        member = await context.bot.get_chat_member(chat.id, user.id)
+        if is_admin_member(member):
+            return
+    except Exception:
+        return
+    try:
+        await msg.delete()
+    except Exception:
+        return
+    try:
+        await send_violation_panel(context.bot, chat.id, user, "Admin က Forward စာများကို ပိတ်ထားခြင်း")
+    except Exception:
+        pass
+    raise ApplicationHandlerStop
