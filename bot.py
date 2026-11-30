@@ -1239,7 +1239,9 @@ async def panel_callback(update, context):
             "/raidguard on|off — Anti-Raid ဖွင့်/ပိတ်\n"
             "/verify status — Member Verification အခြေအနေ\n"
             "/verify on|off — Join Verification ဖွင့်/ပိတ်\n"
-            "/verifytime 120 — Verify လုပ်ရန် အချိန်သတ်မှတ်\n\n"
+            "/verifytime 120 — Verify လုပ်ရန် အချိန်သတ်မှတ်\n"
+            "/verifypending — Pending Member စာရင်း / Admin Approve\n"
+            "/securitylogs 10 — နောက်ဆုံး Security Events\n\n"
             "မှတ်ချက်: Verification မအောင်မြင်လျှင် Auto-Ban မလုပ်ပါ။"
         )
         await q.edit_message_text(body, reply_markup=InlineKeyboardMarkup([
@@ -1302,11 +1304,13 @@ async def panel_callback(update, context):
             warning_count = conn.execute("SELECT COUNT(*) n FROM warnings WHERE chat_id=? AND active=1", (chat.id,)).fetchone()["n"]
             recent_warnings = conn.execute("SELECT user_id,reason FROM warnings WHERE chat_id=? ORDER BY id DESC LIMIT 5", (chat.id,)).fetchall()
             raid_count = conn.execute("SELECT COUNT(*) n FROM raid_actions WHERE chat_id=? AND created_at>?", (chat.id, time.time()-86400)).fetchone()["n"]
-        rows = [f"• User {r['user_id']}: {r['reason']}" for r in recent_warnings]
+            audit_rows = conn.execute("SELECT event_type,target_id,details FROM security_audit_logs WHERE chat_id=? ORDER BY id DESC LIMIT 5", (chat.id,)).fetchall()
+        rows = [f"• {r['event_type']} · User {r['target_id']}: {r['details']}" for r in audit_rows]
         body = ("📜 SECURITY LOGS\n━━━━━━━━━━━━━━━━━━━━\n"
                 f"Active Warnings: {warning_count}\n"
                 f"Anti-Nuke events (24h): {raid_count}\n\n"
-                + ("\n".join(rows) if rows else "မကြာသေးမီ Warn မှတ်တမ်း မရှိပါ။"))
+                + ("\n".join(rows) if rows else "Security Audit မှတ်တမ်း မရှိသေးပါ။")
+                + "\n\nအသေးစိတ်: /securitylogs 10")
         await q.edit_message_text(body, reply_markup=InlineKeyboardMarkup([
             [InlineKeyboardButton("⬅️ Main Menu", callback_data="panel:back")],
         ]))
