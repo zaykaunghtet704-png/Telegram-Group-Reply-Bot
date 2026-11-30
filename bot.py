@@ -1807,6 +1807,83 @@ async def reset_warn_command(update, context):
     if not await require_admin(update, context): return
     await reset_warnings(update, context)
 
+
+def parse_ban_duration(raw):
+    match = re.fullmatch(r"([1-9][0-9]*)(m|h|d)", (raw or "").lower())
+    if not match:
+        return None
+    amount, unit = int(match.group(1)), match.group(2)
+    seconds = amount * {"m": 60, "h": 3600, "d": 86400}[unit]
+    return seconds if 60 <= seconds <= 30 * 86400 else None
+
+
+async def tempban_command(update, context):
+    if not await require_admin(update, context):
+        return
+    msg, chat, actor = update.effective_message, update.effective_chat, update.effective_user
+    if not msg or not chat or chat.type not in ("group", "supergroup"):
+        return
+    reply = msg.reply_to_message
+    if not reply or not reply.from_user:
+        await msg.reply_text("အသုံးပြုပုံ: User ရဲ့စာကို Reply လုပ်ပြီး /tempban 10m အကြောင်းပြချက်")
+        return
+    target = reply.from_user
+    if target.is_bot or target.id == OWNER_ID or target.id == actor.id:
+        await msg.reply_text("ဒီအကောင့်ကို Temporary Ban မလုပ်နိုင်ပါ။")
+        return
+    duration = parse_ban_duration(context.args[0] if context.args else "")
+    if duration is None:
+        await msg.reply_text("အချိန်ပုံစံ: 10m / 2h / 1d (1 မိနစ် မှ 30 ရက်အတွင်း)")
+        return
+    try:
+        member = await context.bot.get_chat_member(chat.id, target.id)
+        if member.status in ("administrator", "creator"):
+            await msg.reply_text("Group Admin ကို Ban မလုပ်နိုင်ပါ။ အရင် Demote လုပ်ရန်လိုပါတယ်။")
+            return
+        until = int(time.time()) + duration
+        await context.bot.ban_chat_member(chat.id, target.id, until_date=until)
+        reason = " ".join(context.args[1:]).strip() or "Group စည်းကမ်းချိုးဖောက်မှု"
+        try:
+            from security_audit import log_security_event
+            log_security_event(chat.id, "temporary_ban", reason, actor.id, target.id)
+        except Exception:
+            pass
+        await msg.reply_text(f"⏳ {target.full_name} ကို {context.args[0]} အတွက် Temporary Ban လုပ်ပြီးပါပြီ။\nအကြောင်းပြချက်: {reason}\nTelegram က သတ်မှတ်ချိန်ပြည့်လျှင် Ban ကို အလိုအလျောက် ရုပ်သိမ်းပေးပါမယ်။")
+    except TelegramError as exc:
+        await msg.reply_text(f"❌ Temporary Ban မအောင်မြင်ပါ။ Bot ရဲ့ Ban Users permission စစ်ပါ။ ({type(exc).__name__})")
+
+
+async def unban_command(update, context):
+    if not await require_admin(update, context):
+        return
+    msg, chat = update.effective_message, update.effective_chat
+    if not msg or not chat or chat.type not in ("group", "supergroup"):
+        return
+    target_id = None
+    target_name = ""
+    if msg.reply_to_message and msg.reply_to_message.from_user:
+        target = msg.reply_to_message.from_user
+        target_id, target_name = target.id, target.full_name
+    elif context.args and context.args[0].isdigit():
+        target_id = int(context.args[0])
+        target_name = str(target_id)
+    if not target_id:
+        await msg.reply_text("အသုံးပြုပုံ: /unban (User ရဲ့စာကို Reply) သို့မဟုတ် /unban USER_ID")
+        return
+    if target_id == OWNER_ID:
+        await msg.reply_text("Bot Owner ကို ဒီ command နဲ့ Unban မလုပ်နိုင်ပါ။")
+        return
+    try:
+        await context.bot.unban_chat_member(chat.id, target_id, only_if_banned=True)
+        try:
+            from security_audit import log_security_event
+            log_security_event(chat.id, "manual_unban", "Admin manually unbanned member", update.effective_user.id, target_id)
+        except Exception:
+            pass
+        await msg.reply_text(f"✅ {target_name} ကို Unban လုပ်ပြီးပါပြီ။")
+    except TelegramError as exc:
+        await msg.reply_text(f"❌ Unban မအောင်မြင်ပါ။ User ID နဲ့ Bot Permission စစ်ပါ။ ({type(exc).__name__})")
+
 async def set_warn_limit_command(update, context):
     if not await require_admin(update, context): return
     if not context.args or not context.args[0].isdigit() or not 2 <= int(context.args[0]) <= 20:
@@ -2217,6 +2294,8 @@ def main():
     app.add_handler(CommandHandler("warn", warn_command))
     app.add_handler(CommandHandler("warns", warns_command))
     app.add_handler(CommandHandler("resetwarn", reset_warn_command))
+    app.add_handler(CommandHandler("tempban", tempban_command))
+    app.add_handler(CommandHandler("unban", unban_command))
     app.add_handler(CommandHandler("setwarnlimit", set_warn_limit_command))
     app.add_handler(CommandHandler("setwarnaction", set_warn_action_command))
     app.add_handler(CommandHandler("security", security_command))
