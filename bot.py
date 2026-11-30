@@ -1857,6 +1857,75 @@ async def tempban_command(update, context):
         await msg.reply_text(f"❌ Temporary Ban မအောင်မြင်ပါ။ Bot ရဲ့ Ban Users permission စစ်ပါ။ ({type(exc).__name__})")
 
 
+
+
+async def mute_command(update, context):
+    if not await require_admin(update, context):
+        return
+    msg, chat, actor = update.effective_message, update.effective_chat, update.effective_user
+    if not msg or not chat or chat.type not in ("group", "supergroup"):
+        return
+    if not msg.reply_to_message or not msg.reply_to_message.from_user:
+        await msg.reply_text("အသုံးပြုပုံ: User ရဲ့စာကို Reply လုပ်ပြီး /mute 30m အကြောင်းပြချက်")
+        return
+    target = msg.reply_to_message.from_user
+    if target.is_bot or target.id in (OWNER_ID, actor.id):
+        await msg.reply_text("ဒီအကောင့်ကို Mute မလုပ်နိုင်ပါ။")
+        return
+    duration = parse_ban_duration(context.args[0] if context.args else "")
+    if duration is None:
+        await msg.reply_text("အချိန်ပုံစံ: 10m / 2h / 1d (1 မိနစ် မှ 30 ရက်အတွင်း)")
+        return
+    try:
+        member = await context.bot.get_chat_member(chat.id, target.id)
+        if member.status in ("administrator", "creator"):
+            await msg.reply_text("Group Admin ကို Mute မလုပ်နိုင်ပါ။")
+            return
+        permissions = ChatPermissions(
+            can_send_messages=False, can_send_audios=False, can_send_documents=False,
+            can_send_photos=False, can_send_videos=False, can_send_video_notes=False,
+            can_send_voice_notes=False, can_send_polls=False,
+            can_send_other_messages=False, can_add_web_page_previews=False,
+        )
+        await context.bot.restrict_chat_member(chat.id, target.id, permissions=permissions, until_date=int(time.time()) + duration)
+        reason = " ".join(context.args[1:]).strip() or "Admin သတ်မှတ်ထားသော Mute"
+        from security_audit import log_security_event
+        log_security_event(chat.id, "manual_mute", reason, actor.id, target.id)
+        await msg.reply_text(f"🔇 {target.full_name} ကို {context.args[0]} Mute လုပ်ပြီးပါပြီ။\\nအကြောင်းပြချက်: {reason}")
+    except TelegramError as exc:
+        await msg.reply_text(f"❌ Mute မအောင်မြင်ပါ။ Bot ရဲ့ Restrict Members permission စစ်ပါ။ ({type(exc).__name__})")
+
+
+async def unmute_command(update, context):
+    if not await require_admin(update, context):
+        return
+    msg, chat, actor = update.effective_message, update.effective_chat, update.effective_user
+    if not msg or not chat or chat.type not in ("group", "supergroup"):
+        return
+    if not msg.reply_to_message or not msg.reply_to_message.from_user:
+        await msg.reply_text("အသုံးပြုပုံ: User ရဲ့စာကို Reply လုပ်ပြီး /unmute")
+        return
+    target = msg.reply_to_message.from_user
+    if target.is_bot or target.id == OWNER_ID:
+        await msg.reply_text("ဒီအကောင့်ကို Unmute မလုပ်နိုင်ပါ။")
+        return
+    try:
+        member = await context.bot.get_chat_member(chat.id, target.id)
+        if member.status in ("administrator", "creator"):
+            await msg.reply_text("Group Admin ကို Unmute မလိုအပ်ပါ။")
+            return
+        group = await context.bot.get_chat(chat.id)
+        if group.permissions is None:
+            await msg.reply_text("Group ရဲ့ Default Permission ကို ဖတ်မရပါ။")
+            return
+        await context.bot.restrict_chat_member(chat.id, target.id, permissions=group.permissions)
+        from security_audit import log_security_event
+        log_security_event(chat.id, "manual_unmute", "Admin restored default group permissions", actor.id, target.id)
+        await msg.reply_text(f"🔊 {target.full_name} ကို Unmute လုပ်ပြီးပါပြီ။")
+    except TelegramError as exc:
+        await msg.reply_text(f"❌ Unmute မအောင်မြင်ပါ။ Bot permission စစ်ပါ။ ({type(exc).__name__})")
+
+
 async def unban_command(update, context):
     if not await require_admin(update, context):
         return
@@ -2098,6 +2167,8 @@ async def post_init(app):
         ("resetwarn", "Reset warning history"),
         ("tempban", "Temporarily ban a replied-to member") ,
         ("unban", "Unban a member by reply or user ID"),
+        ("mute", "Temporarily mute a replied-to member") ,
+        ("unmute", "Restore group permissions for a muted member"),
         ("setwarnlimit", "Set warning threshold"),
         ("setwarnaction", "Set automatic warning action"),
         ("setflood", "Set flood protection"),
@@ -2303,6 +2374,8 @@ def main():
     app.add_handler(CommandHandler("resetwarn", reset_warn_command))
     app.add_handler(CommandHandler("tempban", tempban_command))
     app.add_handler(CommandHandler("unban", unban_command))
+    app.add_handler(CommandHandler("mute", mute_command))
+    app.add_handler(CommandHandler("unmute", unmute_command))
     app.add_handler(CommandHandler("setwarnlimit", set_warn_limit_command))
     app.add_handler(CommandHandler("setwarnaction", set_warn_action_command))
     app.add_handler(CommandHandler("security", security_command))
