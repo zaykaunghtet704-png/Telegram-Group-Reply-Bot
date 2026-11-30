@@ -248,41 +248,55 @@ async def verification_callback(update, context):
     if user.id != target_id:
         await query.answer("ဒီ Verify ခလုတ်က အခြား Member အတွက်ပါ။", show_alert=True)
         return
+    invalid_challenge = False
+    expired_challenge = False
+    wrong_attempts = None
+    review_required = False
     with connect() as conn:
         row = conn.execute(
             "SELECT * FROM member_verification_challenges WHERE chat_id=? AND user_id=?",
             (chat_id, target_id),
         ).fetchone()
         if not row or row["token"] != token or row["status"] != "pending":
-            await query.answer("ဒီ Verification ကို အသုံးပြု၍မရတော့ပါ။", show_alert=True)
-            return
-        if time.time() > float(row["expires_at"]):
+            invalid_challenge = True
+        elif time.time() > float(row["expires_at"]):
             conn.execute(
                 "UPDATE member_verification_challenges SET status='expired' WHERE chat_id=? AND user_id=?",
                 (chat_id, target_id),
             )
-            from security_audit import log_security_event
-            log_security_event(chat_id, "verification_expired", "Verification timeout", 0, target_id)
-            await query.answer("အချိန်ကုန်သွားပါပြီ။ Admin ကို ဆက်သွယ်ပါ။", show_alert=True)
-            return
-        if choice != int(row["answer"]):
-            attempts = int(row["attempts"]) + 1
-            status = "review" if attempts >= 5 else "pending"
+            expired_challenge = True
+        elif choice != int(row["answer"]):
+            wrong_attempts = int(row["attempts"]) + 1
+            review_required = wrong_attempts >= 5
+            status = "review" if review_required else "pending"
             conn.execute(
                 "UPDATE member_verification_challenges SET attempts=?, status=? WHERE chat_id=? AND user_id=? AND token=?",
-                (attempts, status, chat_id, target_id, token),
+                (wrong_attempts, status, chat_id, target_id, token),
             )
-            if status == "review":
-                from security_audit import log_security_event
-                log_security_event(chat_id, "verification_review_required", "Five incorrect CAPTCHA attempts", 0, target_id)
-                await query.answer("အဖြေ ၅ ကြိမ်မှားနေပါတယ်။ Admin စစ်ဆေးရန်လိုပါသည်။", show_alert=True)
-                try:
-                    await query.edit_message_text("⚠️ Verification မအောင်မြင်ပါ။ Admin ကို ဆက်သွယ်ပါ။")
-                except TelegramError:
-                    pass
-            else:
-                await query.answer(f"အဖြေမမှန်ပါ။ ထပ်ကြိုးစားပါ ({attempts}/5)", show_alert=True)
-            return
+
+    # Do not hold a pooled PostgreSQL connection while writing the audit log
+    # or calling Telegram; concurrent verification callbacks must not exhaust
+    # the pool by nesting a second connection inside the first transaction.
+    if invalid_challenge:
+        await query.answer("ဒီ Verification ကို အသုံးပြု၍မရတော့ပါ။", show_alert=True)
+        return
+    if expired_challenge:
+        from security_audit import log_security_event
+        log_security_event(chat_id, "verification_expired", "Verification timeout", 0, target_id)
+        await query.answer("အချိန်ကုန်သွားပါပြီ။ Admin ကို ဆက်သွယ်ပါ။", show_alert=True)
+        return
+    if wrong_attempts is not None:
+        if review_required:
+            from security_audit import log_security_event
+            log_security_event(chat_id, "verification_review_required", "Five incorrect CAPTCHA attempts", 0, target_id)
+            await query.answer("အဖြေ ၅ ကြိမ်မှားနေပါတယ်။ Admin စစ်ဆေးရန်လိုပါသည်။", show_alert=True)
+            try:
+                await query.edit_message_text("⚠️ Verification မအောင်မြင်ပါ။ Admin ကို ဆက်သွယ်ပါ။")
+            except TelegramError:
+                pass
+        else:
+            await query.answer(f"အဖြေမမှန်ပါ။ ထပ်ကြိုးစားပါ ({wrong_attempts}/5)", show_alert=True)
+        return
     try:
         chat = await context.bot.get_chat(chat_id)
         permissions = chat.permissions
