@@ -81,6 +81,45 @@ async def security_logs_command(update, context):
     await msg.reply_text("\n".join(lines), parse_mode="HTML", disable_web_page_preview=True)
 
 
+async def security_health_command(update, context):
+    """Read-only check of Telegram permissions required by group protection."""
+    chat, msg, user = update.effective_chat, update.effective_message, update.effective_user
+    if not chat or chat.type not in ("group", "supergroup") or not user:
+        if msg:
+            await msg.reply_text("ဒီ command ကို Group ထဲမှာ သုံးပါ။")
+        return
+    if not await _admin_for_chat(context.bot, chat.id, user.id):
+        await msg.reply_text("Group Admin များသာ Security Health စစ်ဆေးနိုင်ပါတယ်။")
+        return
+    try:
+        me = await context.bot.get_me()
+        member = await context.bot.get_chat_member(chat.id, me.id)
+    except TelegramError:
+        await msg.reply_text("❌ Bot ရဲ့ Group အခြေအနေကို စစ်ဆေးမရပါ။")
+        return
+
+    is_admin = member.status in ("administrator", "creator")
+    checks = [
+        ("Bot Group Admin", is_admin),
+        ("Delete Messages", bool(getattr(member, "can_delete_messages", False))),
+        ("Restrict Members (Mute / Verify)", bool(getattr(member, "can_restrict_members", False))),
+        ("Ban Members", bool(getattr(member, "can_restrict_members", False))),
+    ]
+    lines = ["🩺 <b>SECURITY HEALTH CHECK</b>", "━━━━━━━━━━━━━━━━━━━━"]
+    for label, ok in checks:
+        lines.append(f"{'✅' if ok else '❌'} {label}: {'ရရှိ' if ok else 'မရရှိ'}")
+    missing = [label for label, ok in checks if not ok]
+    lines.append("")
+    if missing:
+        lines.append("⚠️ <b>လိုအပ်သော ပြင်ဆင်ချက်</b>")
+        lines.append("Group Settings → Administrators → မြအေး ကိုဝင်ပြီး အထက်က ❌ Permission များ ဖွင့်ပေးပါ။")
+        lines.append("ပြီးလျှင် /securityhealth နဲ့ ထပ်စစ်ပါ။")
+    else:
+        lines.append("🟢 အဓိက Security Permission များ ပြည့်စုံပါပြီ။")
+    lines.append("\nမှတ်ချက်: ဒီစစ်ဆေးမှုက Permission ကိုသာ ဖတ်စစ်တာဖြစ်ပြီး Group Setting ကို မပြောင်းပါ။")
+    await msg.reply_text("\n".join(lines), parse_mode="HTML")
+
+
 async def verification_pending_command(update, context):
     chat, msg, user = update.effective_chat, update.effective_message, update.effective_user
     if not chat or chat.type not in ("group", "supergroup") or not user:
