@@ -79,30 +79,38 @@ async def verification_command(update, context):
         if not enabled:
             try:
                 chat = await context.bot.get_chat(chat_id)
-                permissions = chat.permissions
-                if permissions is not None:
-                    with connect() as conn:
+                permissions = chat.permissions or ChatPermissions(
+                    can_send_messages=True,
+                    can_send_audios=True,
+                    can_send_documents=True,
+                    can_send_photos=True,
+                    can_send_videos=True,
+                    can_send_video_notes=True,
+                    can_send_voice_notes=True,
+                    can_send_polls=True,
+                    can_send_other_messages=True,
+                    can_add_web_page_previews=True,
+                )
+                with connect() as conn:
                         rows = conn.execute(
                             """SELECT user_id FROM member_verification_challenges
                             WHERE chat_id=? AND status IN ('pending','review','expired')""",
                             (chat_id,),
                         ).fetchall()
-                    for row in rows:
-                        target_id = int(row["user_id"])
-                        try:
-                            member = await context.bot.get_chat_member(chat_id, target_id)
-                            if member.status not in ("left", "kicked"):
-                                await context.bot.restrict_chat_member(chat_id, target_id, permissions=permissions)
-                                restored += 1
-                            with connect() as conn:
-                                conn.execute(
-                                    "UPDATE member_verification_challenges SET status='disabled' WHERE chat_id=? AND user_id=? AND status IN ('pending','review','expired')",
-                                    (chat_id, target_id),
-                                )
-                        except TelegramError:
-                            pending += 1
-                else:
-                    pending = 1
+                for row in rows:
+                    target_id = int(row["user_id"])
+                    try:
+                        member = await context.bot.get_chat_member(chat_id, target_id)
+                        if member.status not in ("left", "kicked"):
+                            await context.bot.restrict_chat_member(chat_id, target_id, permissions=permissions)
+                            restored += 1
+                        with connect() as conn:
+                            conn.execute(
+                                "UPDATE member_verification_challenges SET status='disabled' WHERE chat_id=? AND user_id=? AND status IN ('pending','review','expired')",
+                                (chat_id, target_id),
+                            )
+                    except TelegramError:
+                        pending += 1
             except TelegramError:
                 pending = 1
         message = "🧩 Member Verification " + ("ဖွင့်ပြီးပါပြီ။" if enabled else "ပိတ်ပြီးပါပြီ။")
