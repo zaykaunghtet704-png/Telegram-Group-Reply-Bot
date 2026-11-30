@@ -1,4 +1,5 @@
 import unittest
+import inspect
 from unittest.mock import patch
 
 from telegram.ext import CommandHandler
@@ -173,6 +174,17 @@ class DatabaseAdapterTests(unittest.TestCase):
                 sql,
                 r"TEXT\s+NOT\s+NULL\s+DEFAULT\s+CURRENT_TIMESTAMP(?!::text)",
             )
+
+    def test_member_join_handler_runs_before_catch_all_edit_guard(self):
+        source = inspect.getsource(bot.main)
+        join_handler = (
+            "MessageHandler(filters.StatusUpdate.NEW_CHAT_MEMBERS | "
+            "filters.StatusUpdate.LEFT_CHAT_MEMBER, member_update), group=-8"
+        )
+        edit_guard = "enforce_edit_guard(u, ctx, OWNER_ID)), group=1"
+        self.assertIn(join_handler, source)
+        self.assertIn(edit_guard, source)
+        self.assertLess(source.index(join_handler), source.index(edit_guard))
 
     def test_relationship_post_delete_command_is_registered(self):
         handlers = relationship.relationship_handlers()
