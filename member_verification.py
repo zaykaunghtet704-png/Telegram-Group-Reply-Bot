@@ -12,6 +12,22 @@ from telegram.error import TelegramError
 from database import connect
 
 
+def _default_group_permissions(chat):
+    """Return group send permissions, treating absent defaults as unrestricted."""
+    return chat.permissions or ChatPermissions(
+        can_send_messages=True,
+        can_send_audios=True,
+        can_send_documents=True,
+        can_send_photos=True,
+        can_send_videos=True,
+        can_send_video_notes=True,
+        can_send_voice_notes=True,
+        can_send_polls=True,
+        can_send_other_messages=True,
+        can_add_web_page_previews=True,
+    )
+
+
 def init_member_verification():
     with connect() as conn:
         conn.execute("""CREATE TABLE IF NOT EXISTS member_verification_settings (
@@ -79,18 +95,7 @@ async def verification_command(update, context):
         if not enabled:
             try:
                 chat = await context.bot.get_chat(chat_id)
-                permissions = chat.permissions or ChatPermissions(
-                    can_send_messages=True,
-                    can_send_audios=True,
-                    can_send_documents=True,
-                    can_send_photos=True,
-                    can_send_videos=True,
-                    can_send_video_notes=True,
-                    can_send_voice_notes=True,
-                    can_send_polls=True,
-                    can_send_other_messages=True,
-                    can_add_web_page_previews=True,
-                )
+                permissions = _default_group_permissions(chat)
                 with connect() as conn:
                         rows = conn.execute(
                             """SELECT user_id FROM member_verification_challenges
@@ -155,11 +160,7 @@ async def verify_new_member(bot, chat, user):
         member = await bot.get_chat_member(chat.id, user.id)
         if member.status in ("administrator", "creator", "restricted"):
             return
-        # Use the group's configured default permissions; never invent wider permissions.
-        permissions = chat.permissions
-        if permissions is None:
-            await bot.send_message(chat.id, "⚠️ Member Verification မစတင်နိုင်ပါ။ Group default permissions ကို မရရှိပါ။")
-            return
+        # Restrict only sending rights for the CAPTCHA; group defaults are restored on success.
         await bot.restrict_chat_member(chat.id, user.id, permissions=ChatPermissions(
             can_send_messages=False,
             can_send_audios=False,
@@ -307,9 +308,7 @@ async def verification_callback(update, context):
         return
     try:
         chat = await context.bot.get_chat(chat_id)
-        permissions = chat.permissions
-        if permissions is None:
-            raise RuntimeError("Group default permissions unavailable")
+        permissions = _default_group_permissions(chat)
         await context.bot.restrict_chat_member(chat_id, target_id, permissions=permissions)
         with connect() as conn:
             conn.execute(
