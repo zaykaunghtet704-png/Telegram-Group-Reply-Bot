@@ -28,6 +28,17 @@ def init_security_audit():
         conn.execute("CREATE INDEX IF NOT EXISTS idx_security_audit_chat_time ON security_audit_logs(chat_id,created_at DESC)")
 
 
+def build_security_logs_csv(rows):
+    """Return UTF-8-BOM CSV bytes for admin-only audit export."""
+    output = StringIO()
+    writer = csv.writer(output)
+    writer.writerow(["id", "created_at_local", "event_type", "actor_id", "target_id", "details"])
+    for row in rows:
+        stamp = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(float(row["created_at"])))
+        writer.writerow([row["id"], stamp, row["event_type"], row["actor_id"], row["target_id"], row["details"]])
+    return output.getvalue().encode("utf-8-sig")
+
+
 def log_security_event(chat_id, event_type, details="", actor_id=0, target_id=0):
     try:
         with connect() as conn:
@@ -76,13 +87,7 @@ async def security_logs_command(update, context):
         if not rows:
             await msg.reply_text("📋 Export လုပ်ရန် Security Logs မရှိသေးပါ။")
             return
-        output = StringIO()
-        writer = csv.writer(output)
-        writer.writerow(["id", "created_at_local", "event_type", "actor_id", "target_id", "details"])
-        for row in rows:
-            stamp = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(float(row["created_at"])))
-            writer.writerow([row["id"], stamp, row["event_type"], row["actor_id"], row["target_id"], row["details"]])
-        payload = BytesIO(output.getvalue().encode("utf-8-sig"))
+        payload = BytesIO(build_security_logs_csv(rows))
         payload.name = f"security_logs_{chat.id}.csv"
         await context.bot.send_document(
             chat_id=chat.id,
