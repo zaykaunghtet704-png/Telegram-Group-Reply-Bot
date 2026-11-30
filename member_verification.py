@@ -67,13 +67,50 @@ async def verification_command(update, context):
         )
         return
     if len(args) == 1 and args[0] in ("on", "off"):
+        enabled = args[0] == "on"
         with connect() as conn:
             conn.execute(
                 "INSERT INTO member_verification_settings(chat_id,enabled) VALUES(?,?) "
                 "ON CONFLICT(chat_id) DO UPDATE SET enabled=excluded.enabled",
-                (chat_id, int(args[0] == "on")),
+                (chat_id, int(enabled)),
             )
-        await update.effective_message.reply_text("🧩 Member Verification " + ("ဖွင့်ပြီးပါပြီ။" if args[0] == "on" else "ပိတ်ပြီးပါပြီ။"))
+        restored = 0
+        pending = 0
+        if not enabled:
+            try:
+                chat = await context.bot.get_chat(chat_id)
+                permissions = chat.permissions
+                if permissions is not None:
+                    with connect() as conn:
+                        rows = conn.execute(
+                            """SELECT user_id FROM member_verification_challenges
+                            WHERE chat_id=? AND status IN ('pending','review','expired')""",
+                            (chat_id,),
+                        ).fetchall()
+                    for row in rows:
+                        target_id = int(row["user_id"])
+                        try:
+                            member = await context.bot.get_chat_member(chat_id, target_id)
+                            if member.status not in ("left", "kicked"):
+                                await context.bot.restrict_chat_member(chat_id, target_id, permissions=permissions)
+                                restored += 1
+                            with connect() as conn:
+                                conn.execute(
+                                    "UPDATE member_verification_challenges SET status='disabled' WHERE chat_id=? AND user_id=? AND status IN ('pending','review','expired')",
+                                    (chat_id, target_id),
+                                )
+                        except TelegramError:
+                            pending += 1
+                else:
+                    pending = 1
+            except TelegramError:
+                pending = 1
+        message = "🧩 Member Verification " + ("ဖွင့်ပြီးပါပြီ။" if enabled else "ပိတ်ပြီးပါပြီ။")
+        if not enabled and restored:
+            message += f"\n🔓 Pending Member {restored} ဦး၏ ပို့ခွင့် ပြန်ဖွင့်ပေးပြီးပါပြီ။"
+        if not enabled and pending:
+            message += f"\n⚠️ Member {pending} ဦး၏ Permission ကို ပြန်ဖွင့်မရပါ။ /verifypending မှာ စစ်ဆေးပါ။"
+        await update.effective_message.reply_text(message)
         return
     await update.effective_message.reply_text("အသုံးပြုပုံ: /verify on|off သို့မဟုတ် /verify status")
 
