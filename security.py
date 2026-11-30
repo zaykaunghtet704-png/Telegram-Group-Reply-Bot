@@ -360,3 +360,89 @@ async def enforce_forward_lock(update, context, owner_id=0):
     except Exception:
         pass
     raise ApplicationHandlerStop
+
+
+def init_service_message_db():
+    with _db() as conn:
+        conn.execute("""CREATE TABLE IF NOT EXISTS service_message_settings (
+            chat_id BIGINT PRIMARY KEY,
+            hide_joins INTEGER NOT NULL DEFAULT 0,
+            hide_leaves INTEGER NOT NULL DEFAULT 0,
+            hide_pins INTEGER NOT NULL DEFAULT 0,
+            updated_by BIGINT NOT NULL DEFAULT 0
+        )""")
+
+
+def get_service_message_settings(chat_id):
+    with _db() as conn:
+        row = conn.execute("SELECT * FROM service_message_settings WHERE chat_id=?", (chat_id,)).fetchone()
+    return dict(row) if row else {"hide_joins": 0, "hide_leaves": 0, "hide_pins": 0}
+
+
+async def service_message_command(update, context):
+    msg, chat, user = update.effective_message, update.effective_chat, update.effective_user
+    if not msg or not chat or chat.type not in ("group", "supergroup") or not user:
+        if msg:
+            await msg.reply_text("ဒီ command ကို Group ထဲမှာ သုံးပါ။")
+        return
+    try:
+        member = await context.bot.get_chat_member(chat.id, user.id)
+    except Exception:
+        await msg.reply_text("Admin အခွင့်အရေး စစ်ဆေးမရပါ။")
+        return
+    if not is_admin_member(member):
+        await msg.reply_text("Group Admin များသာ အသုံးပြုနိုင်ပါတယ်။")
+        return
+    if not context.args or context.args[0].lower() == "status":
+        cfg = get_service_message_settings(chat.id)
+        await msg.reply_text(
+            "🧹 Service Message Cleanup\n"
+            f"Join notices: {'ON' if cfg['hide_joins'] else 'OFF'}\n"
+            f"Leave notices: {'ON' if cfg['hide_leaves'] else 'OFF'}\n"
+            f"Pin notices: {'ON' if cfg['hide_pins'] else 'OFF'}\n"
+            "အသုံးပြုပုံ: /servicemsg join|leave|pin on|off"
+        )
+        return
+    if len(context.args) != 2 or context.args[0].lower() not in ("join", "leave", "pin") or context.args[1].lower() not in ("on", "off"):
+        await msg.reply_text("အသုံးပြုပုံ: /servicemsg join|leave|pin on|off သို့မဟုတ် /servicemsg status")
+        return
+    key = {"join": "hide_joins", "leave": "hide_leaves", "pin": "hide_pins"}[context.args[0].lower()]
+    enabled = int(context.args[1].lower() == "on")
+    with _db() as conn:
+        conn.execute("INSERT INTO service_message_settings(chat_id) VALUES(?) ON CONFLICT(chat_id) DO NOTHING", (chat.id,))
+        conn.execute(f"UPDATE service_message_settings SET {key}=?,updated_by=? WHERE chat_id=?", (enabled, user.id, chat.id))
+    from security_audit import log_security_event
+    log_security_event(chat.id, "service_message_setting", f"{key}={'on' if enabled else 'off'}", user.id, 0)
+    await msg.reply_text(f"🧹 {context.args[0].capitalize()} service notice {'ဖျောက်မယ်' if enabled else 'ပြန်ပြမယ်'}။")
+
+
+async def enforce_service_message_cleanup(update, context, owner_id=0):
+    msg, chat = update.effective_message, update.effective_chat
+    if not msg or not chat or chat.type not in ("group", "supergroup"):
+        return
+    cfg = get_service_message_settings(chat.id)
+    kind = None
+    if msg.new_chat_members and cfg["hide_joins"]:
+        kind = "Join"
+    elif msg.left_chat_member and cfg["hide_leaves"]:
+        kind = "Leave"
+    elif msg.pinned_message and cfg["hide_pins"]:
+        kind = "Pin"
+    if not kind:
+        return
+    actor = msg.from_user
+    if actor and (actor.id == owner_id or actor.is_bot):
+        return
+    if actor:
+        try:
+            member = await context.bot.get_chat_member(chat.id, actor.id)
+            if is_admin_member(member):
+                return
+        except Exception:
+            pass
+    try:
+        await msg.delete()
+        from security_audit import log_security_event
+        log_security_event(chat.id, "service_message_deleted", f"{kind} service notice hidden", 0, actor.id if actor else 0)
+    except Exception:
+        pass
