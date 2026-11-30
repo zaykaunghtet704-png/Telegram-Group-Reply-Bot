@@ -10,7 +10,7 @@ from collections import defaultdict, deque
 from pathlib import Path
 from database import connect as db, DB_PATH, migrate_sqlite_once, export_database_json
 
-from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup, WebAppInfo
+from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup, WebAppInfo, ChatPermissions
 from telegram.error import TelegramError, RetryAfter, Forbidden
 from telegram.ext import (
     Application, CommandHandler, MessageHandler, CallbackQueryHandler,
