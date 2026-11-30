@@ -13,6 +13,9 @@ import group_features
 import owner_control
 import relationship
 import rpg
+import advanced_security
+import member_verification
+import security_audit
 from database import Connection
 
 
@@ -133,6 +136,9 @@ class DatabaseAdapterTests(unittest.TestCase):
             owner_control.init_owner_control()
             relationship.init_relationship()
             rpg.init_rpg()
+            advanced_security.init_advanced_security()
+            member_verification.init_member_verification()
+            security_audit.init_security_audit()
 
         statements = [
             sql
@@ -156,6 +162,20 @@ class DatabaseAdapterTests(unittest.TestCase):
             for command in handler.commands
         }
         self.assertIn("lovedeleteposts", commands)
+
+    def test_security_tables_are_included_in_database_backups(self):
+        expected = {
+            "moderation_action_cases",
+            "security_audit_logs",
+            "group_media_locks",
+            "join_raid_events",
+            "join_raid_config",
+            "member_verification_settings",
+            "member_verification_challenges",
+        }
+        self.assertTrue(expected.issubset(set(database.MIGRATION_TABLES)))
+        self.assertIn("security_audit_logs", database.SERIAL_TABLES)
+        self.assertIn("join_raid_events", database.SERIAL_TABLES)
 
     def test_legacy_pragma_returns_sqlite_compatible_rows(self):
         raw = FakeRawConnection()
