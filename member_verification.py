@@ -25,8 +25,16 @@ def init_member_verification():
             token TEXT NOT NULL,
             expires_at DOUBLE PRECISION NOT NULL,
             status TEXT NOT NULL DEFAULT 'pending',
+            answer INTEGER NOT NULL DEFAULT 0,
+            attempts INTEGER NOT NULL DEFAULT 0,
             PRIMARY KEY(chat_id, user_id)
         )""")
+        # Backward-compatible columns for challenges created by earlier Phase 3.
+        cols = {row["name"] for row in conn.execute("SELECT column_name AS name FROM information_schema.columns WHERE table_name='member_verification_challenges'")}
+        if "answer" not in cols:
+            conn.execute("ALTER TABLE member_verification_challenges ADD COLUMN answer INTEGER NOT NULL DEFAULT 0")
+        if "attempts" not in cols:
+            conn.execute("ALTER TABLE member_verification_challenges ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0")
 
 
 async def _is_admin(update, context):
@@ -152,8 +160,8 @@ async def verification_callback(update, context):
     if not query or not user:
         return
     try:
-        prefix, chat_raw, user_raw, token = query.data.split(":", 3)
-        chat_id, target_id = int(chat_raw), int(user_raw)
+        prefix, chat_raw, user_raw, token, choice_raw = query.data.split(":", 4)
+        chat_id, target_id, choice = int(chat_raw), int(user_raw), int(choice_raw)
     except (ValueError, AttributeError):
         await query.answer("Verification data မမှန်ပါ။", show_alert=True)
         return
@@ -175,16 +183,33 @@ async def verification_callback(update, context):
             )
             await query.answer("အချိန်ကုန်သွားပါပြီ။ Admin ကို ဆက်သွယ်ပါ။", show_alert=True)
             return
-        conn.execute(
-            "UPDATE member_verification_challenges SET status='verified' WHERE chat_id=? AND user_id=? AND token=?",
-            (chat_id, target_id, token),
-        )
+        if choice != int(row["answer"]):
+            attempts = int(row["attempts"]) + 1
+            status = "review" if attempts >= 5 else "pending"
+            conn.execute(
+                "UPDATE member_verification_challenges SET attempts=?, status=? WHERE chat_id=? AND user_id=? AND token=?",
+                (attempts, status, chat_id, target_id, token),
+            )
+            if status == "review":
+                await query.answer("အဖြေ ၅ ကြိမ်မှားနေပါတယ်။ Admin စစ်ဆေးရန်လိုပါသည်။", show_alert=True)
+                try:
+                    await query.edit_message_text("⚠️ Verification မအောင်မြင်ပါ။ Admin ကို ဆက်သွယ်ပါ။")
+                except TelegramError:
+                    pass
+            else:
+                await query.answer(f"အဖြေမမှန်ပါ။ ထပ်ကြိုးစားပါ ({attempts}/5)", show_alert=True)
+            return
     try:
         chat = await context.bot.get_chat(chat_id)
         permissions = chat.permissions
         if permissions is None:
             raise RuntimeError("Group default permissions unavailable")
         await context.bot.restrict_chat_member(chat_id, target_id, permissions=permissions)
+        with connect() as conn:
+            conn.execute(
+                "UPDATE member_verification_challenges SET status='verified' WHERE chat_id=? AND user_id=? AND token=?",
+                (chat_id, target_id, token),
+            )
         await query.answer("အတည်ပြုပြီးပါပြီ။")
         try:
             await query.edit_message_text(f"✅ {user.mention_html()} Verification အောင်မြင်ပါပြီ။", parse_mode="HTML")
