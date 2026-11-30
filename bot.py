@@ -1235,8 +1235,11 @@ async def panel_callback(update, context):
             "/setrules စည်းကမ်းစာသား — စည်းကမ်းသတ်မှတ်ရန်\n\n"
             "/raidguard status — Join-Raid အခြေအနေ\n"
             "/raidguard 8 60 — 60 စက္ကန့်အတွင်း 8 ယောက်ဝင်လျှင် Alert\n"
-            "/raidguard on|off — Anti-Raid ဖွင့်/ပိတ်\n\n"
-            "မှတ်ချက်: CAPTCHA / Join Verification ကို မတပ်ဆင်ရသေးပါ။"
+            "/raidguard on|off — Anti-Raid ဖွင့်/ပိတ်\n"
+            "/verify status — Member Verification အခြေအနေ\n"
+            "/verify on|off — Join Verification ဖွင့်/ပိတ်\n"
+            "/verifytime 120 — Verify လုပ်ရန် အချိန်သတ်မှတ်\n\n"
+            "မှတ်ချက်: Verification မအောင်မြင်လျှင် Auto-Ban မလုပ်ပါ။"
         )
         await q.edit_message_text(body, reply_markup=InlineKeyboardMarkup([
             [InlineKeyboardButton("⬅️ Main Menu", callback_data="panel:back")],
@@ -1255,7 +1258,7 @@ async def panel_callback(update, context):
             "/allowlink domain.com — ခွင့်ပြု Domain\n"
             "/allowedlinks — Domain စာရင်း\n"
             "/disallowlink domain.com — Domain ဖယ်ရန်\n\n"
-            "မှတ်ချက်: Per-media Lock ကို နောက်အဆင့်မှာ တည်ဆောက်မယ်။"
+            "Media Lock ကို အမျိုးအစားအလိုက် သီးခြားပိတ်နိုင်ပါတယ်။"
         )
         await q.edit_message_text(body, reply_markup=InlineKeyboardMarkup([
             [InlineKeyboardButton("⬅️ Main Menu", callback_data="panel:back")],
