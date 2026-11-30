@@ -17,6 +17,7 @@ import advanced_security
 import member_verification
 import security_audit
 import report_abuse
+import protection_suite
 from database import Connection
 
 
@@ -142,6 +143,7 @@ class DatabaseAdapterTests(unittest.TestCase):
             member_verification.init_member_verification()
             security_audit.init_security_audit()
             report_abuse.init_report_abuse()
+            protection_suite.init_protection_suite()
 
         statements = [
             sql
@@ -179,6 +181,10 @@ class DatabaseAdapterTests(unittest.TestCase):
             "forward_lock_settings",
             "service_message_settings",
             "fake_admin_alerts",
+            "pro_protection_settings",
+            "pro_member_access",
+            "pro_content_locks",
+            "pro_emergency_state",
         }
         self.assertTrue(expected.issubset(set(database.MIGRATION_TABLES)))
         self.assertIn("security_audit_logs", database.SERIAL_TABLES)
@@ -293,3 +299,7 @@ class ProProtectionRuleTests(unittest.TestCase):
         for table in ("pro_protection_settings", "pro_member_access",
                       "pro_content_locks", "pro_emergency_state"):
             self.assertIn(table, MIGRATION_TABLES)
+        self.assertTrue({
+            "pro_protection_settings", "pro_member_access",
+            "pro_content_locks", "pro_emergency_state",
+        }.issubset(set(SERIAL_TABLES)))
