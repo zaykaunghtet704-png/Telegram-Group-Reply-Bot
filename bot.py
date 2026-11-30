@@ -21,7 +21,7 @@ from moderation import init_moderation_db, get_settings as get_moderation_settin
 from moderation_actions import init_action_db, moderation_action_callback
 from advanced_security import (init_advanced_security, media_lock_command, media_locks_command, enforce_media_lock, track_join_raid, raid_guard_command)
 from member_verification import (init_member_verification, verification_command, verification_timeout_command, verify_new_member, verification_callback)
-from security_audit import (init_security_audit, security_logs_command, verification_pending_command, verification_admin_callback)
+from security_audit import (init_security_audit, security_logs_command, security_health_command, verification_pending_command, verification_admin_callback)
 from group_features import init_group_features, set_rules_command, rules_command, lock_command, unlock_command
 from owner_control import (init_owner_control, owner_command, owner_callback,
                            get_user_restrictions, owner_ban_command, owner_unban_command)
@@ -1241,7 +1241,9 @@ async def panel_callback(update, context):
             "/verify on|off — Join Verification ဖွင့်/ပိတ်\n"
             "/verifytime 120 — Verify လုပ်ရန် အချိန်သတ်မှတ်\n"
             "/verifypending — Pending Member စာရင်း / Admin Approve\n"
-            "/securitylogs 10 — နောက်ဆုံး Security Events\n\n"
+            "/securitylogs 10 — နောက်ဆုံး Security Events\n"
+            "/securityhealth — Bot Admin Permission စစ်ရန်\n\n"
+            "CAPTCHA: ဂဏန်းပေါင်းမေးခွန်း ၄ ခုရွေးချယ်မှု။ ၅ ကြိမ်မှားလျှင် Admin Review သို့ပို့မည်။\n"
             "မှတ်ချက်: Verification မအောင်မြင်လျှင် Auto-Ban မလုပ်ပါ။"
         )
         await q.edit_message_text(body, reply_markup=InlineKeyboardMarkup([
@@ -2221,6 +2223,7 @@ def main():
     app.add_handler(CommandHandler("verifytime", verification_timeout_command))
     app.add_handler(CommandHandler("verifypending", verification_pending_command))
     app.add_handler(CommandHandler("securitylogs", security_logs_command))
+    app.add_handler(CommandHandler("securityhealth", security_health_command))
     app.add_handler(CommandHandler("learned", learned_list_command))
     app.add_handler(CommandHandler("forgetlearned", forget_learned_command))
     app.add_handler(CommandHandler("setlearnthreshold", set_learn_threshold))
