@@ -131,6 +131,7 @@ class DatabaseAdapterTests(unittest.TestCase):
             bot.init_db()
             learning.init_learning_db()
             security.init_security_db()
+            security.init_forward_lock_db()
             moderation.init_moderation_db()
             member_features.init_member_features()
             group_features.init_group_features()
@@ -175,6 +176,7 @@ class DatabaseAdapterTests(unittest.TestCase):
             "member_verification_settings",
             "member_verification_challenges",
             "report_abuse_signals",
+            "forward_lock_settings",
         }
         self.assertTrue(expected.issubset(set(database.MIGRATION_TABLES)))
         self.assertIn("security_audit_logs", database.SERIAL_TABLES)
@@ -219,3 +221,20 @@ class DatabaseAdapterTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ForwardLockTests(unittest.TestCase):
+    def test_forward_detection_supports_modern_and_legacy_fields(self):
+        class Message:
+            forward_origin = None
+            forward_from = None
+            forward_from_chat = None
+            forward_sender_name = None
+            forward_date = None
+        message = Message()
+        self.assertFalse(security.is_forwarded_message(message))
+        message.forward_origin = object()
+        self.assertTrue(security.is_forwarded_message(message))
+        message.forward_origin = None
+        message.forward_from_chat = object()
+        self.assertTrue(security.is_forwarded_message(message))
