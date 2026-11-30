@@ -253,3 +253,18 @@ class TempBanDurationTests(unittest.TestCase):
         self.assertIsNone(parse_ban_duration("30s"))
         self.assertIsNone(parse_ban_duration("31d"))
         self.assertIsNone(parse_ban_duration("abc"))
+
+
+class SecurityAuditExportTests(unittest.TestCase):
+    def test_csv_export_includes_header_and_escaped_values(self):
+        import csv
+        from io import StringIO
+        payload = security_audit.build_security_logs_csv([{
+            "id": 12, "created_at": 0, "event_type": "test_event",
+            "actor_id": 34, "target_id": 56, "details": "line one, line two"
+        }])
+        self.assertTrue(payload.startswith(bytes([239, 187, 191]))
+        rows = list(csv.reader(StringIO(payload.decode("utf-8-sig"))))
+        self.assertEqual(rows[0][0], "id")
+        self.assertEqual(rows[1][2], "test_event")
+        self.assertEqual(rows[1][5], "line one, line two")
