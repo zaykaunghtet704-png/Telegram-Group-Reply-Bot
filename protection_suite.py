@@ -281,7 +281,23 @@ async def emergency_command(update, context):
             bot_member=await context.bot.get_chat_member(chat.id,context.bot.id)
             if not _admin(bot_member) or not getattr(bot_member,"can_restrict_members",False):
                 await msg.reply_text("Bot ကို Restrict Members permission ပေးပါ။"); return
-            saved=chat.permissions.to_dict() if chat.permissions else {}
+            # Fetch a fresh Chat object: the update's Chat snapshot may not contain
+            # the current default permissions. Never enter lockdown without a
+            # restorable, non-empty permission snapshot.
+            fresh_chat = await context.bot.get_chat(chat.id)
+            if not fresh_chat.permissions:
+                await msg.reply_text(
+                    "မူလ Group Permission ကို Telegram မှ မရရှိပါ။ "
+                    "လုံခြုံစွာ ပြန်ဖွင့်နိုင်ရန် Emergency Mode မဖွင့်ထားပါ။"
+                )
+                return
+            saved = fresh_chat.permissions.to_dict()
+            if not saved or not any(value is not None for value in saved.values()):
+                await msg.reply_text(
+                    "မူလ Permission အချက်အလက် မပြည့်စုံပါ။ "
+                    "Emergency Mode ကို မဖွင့်ထားပါ။"
+                )
+                return
             with connect() as c:
                 c.execute("INSERT INTO pro_emergency_state(chat_id,permissions_json,enabled_at,actor_id) VALUES(?,?,?,?)",
                           (chat.id,json.dumps(saved),time.time(),update.effective_user.id))
@@ -299,7 +315,11 @@ async def emergency_command(update, context):
         if not row:
             await msg.reply_text("Emergency Mode ဖွင့်မထားပါ။"); return
         try:
-            permissions=ChatPermissions(**json.loads(row["permissions_json"]))
+            saved_permissions = json.loads(row["permissions_json"])
+            if (not isinstance(saved_permissions, dict) or not saved_permissions
+                    or not any(value is not None for value in saved_permissions.values())):
+                raise ValueError("Saved group permissions are empty; refusing an unsafe restore")
+            permissions = ChatPermissions(**saved_permissions)
             await context.bot.set_chat_permissions(chat.id,permissions)
             with connect() as c: c.execute("DELETE FROM pro_emergency_state WHERE chat_id=?", (chat.id,))
             _log(chat.id,"emergency_unlock","Saved group permissions restored",update.effective_user.id)
