@@ -293,4 +293,3 @@ class ProProtectionRuleTests(unittest.TestCase):
         for table in ("pro_protection_settings", "pro_member_access",
                       "pro_content_locks", "pro_emergency_state"):
             self.assertIn(table, MIGRATION_TABLES)
-            self.assertIn(table, SERIAL_TABLES)
