@@ -22,6 +22,7 @@ from moderation_actions import init_action_db, moderation_action_callback
 from advanced_security import (init_advanced_security, media_lock_command, media_locks_command, enforce_media_lock, track_join_raid, raid_guard_command)
 from member_verification import (init_member_verification, verification_command, verification_timeout_command, verify_new_member, verification_callback)
 from security_audit import (init_security_audit, security_logs_command, security_health_command, verification_pending_command, verification_admin_callback)
+from report_abuse import init_report_abuse, report_risk_command
 from group_features import init_group_features, set_rules_command, rules_command, lock_command, unlock_command
 from owner_control import (init_owner_control, owner_command, owner_callback,
                            get_user_restrictions, owner_ban_command, owner_unban_command)
@@ -1295,6 +1296,8 @@ async def panel_callback(update, context):
             "• Action Button နှိပ်သူကို ပြန်လည်စစ်ဆေးမှု\n"
             "• Bot Owner / Group Admin ကာကွယ်မှု\n"
             "• Group တစ်ခုချင်းစီ သီးခြား Setting\n\n"
+            "• Report Abuse Risk စောင့်ကြည့်မှု — /reportrisk\n"
+            "• Open Reports စစ်ဆေးရန် — /reports /closereport ID\n\n"
             "Bot ကို Delete Messages နှင့် Restrict Members permission ပေးထားပါ။"
         )
         await q.edit_message_text(body, reply_markup=InlineKeyboardMarkup([
@@ -2037,6 +2040,7 @@ async def post_init(app):
         ("verifypending", "Review pending new members"),
         ("securitylogs", "Show recent group security events"),
         ("securityhealth", "Check bot security permissions"),
+        ("reportrisk", "Review suspicious report-command activity"),
         ("addfilterword", "Add blocked phrase"),
         ("listfilterwords", "List blocked phrases"),
         ("delfilterword", "Delete blocked phrase"),
@@ -2083,6 +2087,7 @@ def main():
     init_advanced_security()
     init_member_verification()
     init_security_audit()
+    init_report_abuse()
     init_member_features()
     init_group_features()
     init_owner_control()
@@ -2229,6 +2234,7 @@ def main():
     app.add_handler(CommandHandler("verifypending", verification_pending_command))
     app.add_handler(CommandHandler("securitylogs", security_logs_command))
     app.add_handler(CommandHandler("securityhealth", security_health_command))
+    app.add_handler(CommandHandler("reportrisk", report_risk_command))
     app.add_handler(CommandHandler("learned", learned_list_command))
     app.add_handler(CommandHandler("forgetlearned", forget_learned_command))
     app.add_handler(CommandHandler("setlearnthreshold", set_learn_threshold))
