@@ -162,6 +162,41 @@ async def _play_next(chat_id):
     return track
 
 
+async def _ensure_assistant_in_group(update, context):
+    """Invite the user-session assistant when possible, then resolve its group peer.
+
+    The bot must be an administrator with the Invite Users permission.
+    """
+    if not _client:
+        raise RuntimeError("Music Assistant account is not connected.")
+
+    chat = update.effective_chat
+    assistant = await _client.get_me()
+
+    try:
+        member = await context.bot.get_chat_member(chat.id, assistant.id)
+        if member.status in ("member", "administrator", "creator"):
+            await _client.get_chat(chat.id)
+            return
+    except Exception:
+        # Continue to the invite attempt; Telegram will return the real reason
+        # if the bot lacks permission or the target account cannot be invited.
+        pass
+
+    bot_identity = await context.bot.get_me()
+    bot_member = await context.bot.get_chat_member(chat.id, bot_identity.id)
+    if bot_member.status not in ("administrator", "creator"):
+        raise RuntimeError("မြအေး Bot ကို Group Admin ပေးပါ။")
+    if not getattr(bot_member, "can_invite_users", False):
+        raise RuntimeError("မြအေး Bot မှာ Invite Users ခွင့်ပြုချက် ဖွင့်ပေးပါ။")
+
+    await context.bot.invite_chat_member(chat_id=chat.id, user_id=assistant.id)
+    # Allow the assistant session to receive the membership update before
+    # resolving the group's Pyrogram peer/access hash.
+    await asyncio.sleep(2)
+    await _client.get_chat(chat.id)
+
+
 async def play_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     msg = update.effective_message
     chat = update.effective_chat
@@ -173,6 +208,12 @@ async def play_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
             "🎧 Music Assistant မချိတ်ဆက်ရသေးပါ။\n"
             "Owner က Render မှာ MUSIC_API_ID, MUSIC_API_HASH, MUSIC_SESSION_STRING ထည့်ပေးပါ။"
         )
+        return
+    try:
+        await _ensure_assistant_in_group(update, context)
+    except Exception as exc:
+        log.exception("Could not invite/resolve Music Assistant in group %s", chat.id)
+        await msg.reply_text(f"❌ Music Assistant ကို Group ထဲဝင်ခွင့်မပေးနိုင်ပါ။\\n{str(exc)[:220]}")
         return
     query = " ".join(context.args).strip()
     if not query:
