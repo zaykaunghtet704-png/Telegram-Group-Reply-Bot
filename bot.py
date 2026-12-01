@@ -379,11 +379,19 @@ async def start_menu_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
         [InlineKeyboardButton("⬅️ Back to Welcome", callback_data="start:home")],
     ])
 
-    def edit_screen(text, markup):
+    async def edit_screen(text, markup):
         message = query.message
         if message and message.photo:
-            return query.edit_message_caption(caption=text, reply_markup=markup)
-        return query.edit_message_text(text=text, reply_markup=markup)
+            if len(text) <= 1024:
+                await query.edit_message_caption(caption=text, reply_markup=markup)
+            else:
+                await query.edit_message_caption(
+                    caption="📖 အသေးစိတ်လမ်းညွှန်ကို အောက်ကစာထဲမှာ ဖတ်နိုင်ပါတယ်။",
+                    reply_markup=markup,
+                )
+                await message.reply_text(text, reply_markup=markup)
+            return
+        await query.edit_message_text(text=text, reply_markup=markup)
 
     if query.data == "start:home":
         await edit_screen(home_text, start_keyboard(getattr(context.bot, "username", "")))
