@@ -631,163 +631,234 @@ async def ads_command(update, context):
     else:
         await ads_opt_out(update, context)
 
-async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    chat = update.effective_chat
-    language = get_settings(chat.id)["language"] if is_group(chat) else "both"
-    if language == "en":
-        english_help = (
-            "💎 𝗣𝗥𝗢 𝗥𝗘𝗣𝗟𝗬 𝗕𝗢𝗧 — 𝗛𝗘𝗟𝗣\n"
-            "━━━━━━━━━━━━━━━━━━━━\n\n"
-            "🤖 AUTO REPLY\n"
-            "/panel — Admin dashboard\n"
-            "/addreply keyword | reply — Add a text reply\n"
-            "/editreply ID | text — Edit a reply\n"
-            "/delreply ID — Delete a reply\n"
-            "/listreplies — List saved replies\n"
-            "/autoreply on|off — Enable or disable replies\n"
-            "/setmode exact|contains|startswith — Match mode\n"
-            "/setchance 0-100 — Reply probability\n"
-            "/setcooldown 0-3600 — Per-user cooldown\n"
-            "/setlang my|en|both — Help language\n"
-            "/setgroupcooldown 0-3600 — Group cooldown\n"
-            "/setflood 0-30 — Flood reply limit\n\n"
-            "🎮 GROUP GAMES & COINS\n"
-            "/games /balance /daily /topcoins\n"
-            "/quiz /answer 1-4 /fish /hunt /spin\n"
-            "/duel (reply) /duelaccept /dueldecline /game on|off (admin)\n\n"
-            "🛡️ SECURITY & MODERATION\n"
-            "/security on|off — Master security switch\n"
-            "/antilink on|off — Link filter\n"
-            "/antispam on|off — Duplicate text filter\n"
-            "/adultfilter on|off — 18+ text filter\n"
-            "/warn — Warn a replied-to member\n"
-            "/warns /resetwarn — Warning history / reset\n"
-            "/addfilterword /listfilterwords /delfilterword — Phrase filter\n\n"
-            "👥 MEMBER & GROUP TOOLS\n"
-            "/id /profile /afk reason /report reason\n"
-            "/reports /closereport ID — Report review\n"
-            "/note text /notes /delnote ID — Personal notes\n"
-            "/setrules text /rules /lock /unlock\n"
-            "/setwelcome on|off /setgoodbye on|off\n"
-            "/setwelcometext /setgoodbyetext — Custom messages\n\n"
-            "🎵 MUSIC PLAYER\n"
-            "/play song name — Play in group voice chat (assistant session required)\n"
-            "/audio song name — Send an audio file in the group chat\n"
-            "/pause /resume /skip /stop /queue /song /volume 1-200\n\n"
-            "💘 RELATIONSHIP (18+)\n"
-            "/love — Relationship menu\n"
-            "/loveprofile — Create an 18+ profile in private chat\n"
-            "/lovepublish — Publish after consent and channel checks\n"
-            "/lovesearch — Browse profiles\n"
-            "/lovedeleteposts — Delete your published posts\n"
-            "/loveposts on|off — Group opt-in (admin)\n"
-            "/lovedm on|off — Private DM opt-in\n"
-            "/loveblock /loveunblock USER_ID — Block or unblock\n"
-            "/lovechannel add|remove|list — Owner channel settings\n"
-            "/lovereports — Owner report review\n\n"
-            "🧠 LEARNING & OWNER\n"
-            "/learned /forgetlearned ID\n"
-            "/setlearnthreshold 50-95 — Similarity threshold\n"
-            "/owner — Owner panel\n"
-            "/ownerban USER_ID reason /ownerunban USER_ID\n"
-            "/ad groups|users|all /adstats — Owner broadcast\n"
-            "/backup — Private database backup\n\n"
-            "💡 Media reply: reply to a photo/video/GIF/sticker and send /addreply keyword.\n"
-            "Some protections require the bot to be a group admin with the relevant permissions."
-        )
-        await update.effective_message.reply_text(english_help)
-        return
+def build_help_menu():
     text = (
-        "💎 𝗣𝗥𝗢 𝗥𝗘𝗣𝗟𝗬 𝗕𝗢𝗧 — 𝗖𝗢𝗠𝗠𝗔𝗡𝗗 𝗖𝗘𝗡𝗧𝗘𝗥\n"
-        "━━━━━━━━━━━━━━━━━━━━\n\n"
-        "Relationship (18+) Commands:\n"
-        "/love — Relationship Menu\n"
-        "/loveprofile — Profile ထည့်/ပြင် (Private Chat)\n"
-        "/lovepublish — Join စစ်ပြီး Profile Post တင်ရန်\n"
-        "/lovesearch — Profile ရှာရန်\n"
-        "/loveposts on|off — Group Post လက်ခံမှု (Admin)\n"
-        "/lovedm on|off — DM Post လက်ခံမှု\n"
-        "/loveblock USER_ID /loveunblock USER_ID — Block/Unblock\n"
-        "/lovedeleteposts — ကိုယ့် Post များဖျက်ရန်\n"
-        "/lovechannel add|remove|list — Owner Channel စီမံရန်\n"
-        "/lovereports — Owner Report စာရင်း\n\n"
-        "Group Admin Commands:\n"
-        "/panel — Dashboard ဖွင့်ရန်\n"
-        "/addreply keyword | reply — စာသား Reply ထည့်ရန်\n"
-        "Media Reply: ဓာတ်ပုံ/GIF/Video စာကို Reply လုပ်ပြီး /addreply keyword ဟု ပို့ရန်\n"
-        "/editreply ID | စာသား — ပြင်ရန်\n"
-        "/delreply ID — ဖျက်ရန်\n"
-        "/listreplies — စာရင်းကြည့်ရန်\n"
-        "/autoreply on|off — ဖွင့်/ပိတ်ရန်\n"
-        "/setmode exact|contains|startswith — Keyword စစ်နည်း\n"
-        "/setchance 0-100 — Reply ဖြစ်နိုင်ခြေ\n"
-        "/setcooldown 0-3600 — User တစ်ယောက်ချင်းစီ စောင့်ချိန်\n"
-        "/setlang my|en|both — Help Center ဘာသာစကား\n"
-        "/setpriority ID | -100..100 — ဦးစားပေးမှု\n"
-        "/setgroupcooldown 0-3600 — Group စောင့်ချိန်\n"
-        "/setflood 0-30 — Flood ကာကွယ်မှု\n"
-        "/setwelcome on|off — Welcome\n"
-        "/setgoodbye on|off — Goodbye\n"
-        "/setwelcometext စာသား — Welcome စာသားပြင်ရန်\n"
-        "/setgoodbyetext စာသား — Goodbye စာသားပြင်ရန်\n"
-        "/welcomepreview / /goodbyepreview — Preview ကြည့်ရန်\n"
-        "/resetwelcome / /resetgoodbye — မူလစာသားပြန်ထားရန်\n"
-        "🧠 Always-On Learning — Group စကားဝိုင်းမှ အလိုအလျောက် သင်ယူရန်\n"
-        "/security on|off — Group Security ဖွင့်/ပိတ်ရန်\n"
-        "/antilink on|off — Link ဖျက်ခြင်း\n"
-        "/antispam on|off — ထပ်ခါထပ်ခါစာ ဖျက်ခြင်း\n"
-        "/setraidlimit 3 — Anti-Nuke သတိပေးအဆင့်\n"
-        "/addfilterword စာသား — တားမြစ်စာသားထည့်ရန်\n"
-        "/listfilterwords — တားမြစ်စာသားစာရင်း\n"
-        "/delfilterword ID — တားမြစ်စာသားဖျက်ရန်\n"
-        "/adultfilter on|off — 18+ စာသား Filter\n"
-        "/warn အကြောင်းပြချက် — Reply လုပ်ထားသူကို Warn\n"
-        "/warns — Warn History ကြည့်ရန်\n"
-        "/resetwarn — Warn အားလုံးရှင်းရန်\n"
-        "/setwarnlimit 3 — Warn အများဆုံးအရေအတွက်\n"
-        "/setwarnaction mute|kick|ban — Warn ပြည့်လျှင် အရေးယူမှု\n"
-        "/learned — သင်ယူထားသော စကားတွဲကြည့်ရန်\n"
-        "/forgetlearned ID — သင်ယူထားသော စကားတွဲဖျက်ရန်\n"
-        "/setlearnthreshold 50-95 — တူညီမှုအဆင့် သတ်မှတ်ရန်\n"
-        "/replysettings — Setting ကြည့်ရန်\n"
-        "/stats — စာရင်းအင်း\n"
-        "/ownerban USER_ID အကြောင်းပြချက် — Bot အသုံးပြုခွင့်ပိတ်ရန် (Owner)\n"
-        "/ownerunban USER_ID — Bot အသုံးပြုခွင့်ပြန်ဖွင့်ရန် (Owner)\n"
-        "/backup — Database Backup ယူရန်\n"
-        "/id — User ID / Chat ID ကြည့်ရန်\n"
-        "/profile — Member Profile ကြည့်ရန်\n"
-        "/report — Reply လုပ်ထားသောစာကို Admin ထံ တိုင်ကြားရန်\n"
-        "/reports — Admin အတွက် Report စာရင်း\n"
-        "/closereport ID — Report ပိတ်ရန်\n"
-        "/afk အကြောင်းပြချက် — AFK ဖွင့်ရန်\n"
-        "/note စာသား — ကိုယ်ပိုင်မှတ်စုသိမ်းရန်\n"
-        "/notes — မှတ်စုစာရင်း\n"
-        "/delnote ID — မှတ်စုဖျက်ရန်\n"
-        "/setrules စည်းကမ်း — Group စည်းကမ်းသတ်မှတ်ရန် (Admin)\n"
-        "/rules — Group စည်းကမ်းကြည့်ရန်\n"
-        "/lock — Group စာပို့ခွင့်ပိတ်ရန် (Admin)\n"
-        "/unlock — Group စာပို့ခွင့်ဖွင့်ရန် (Admin)\n\n"
-        "🎵 Music Player Commands:\n"
-        "/play သီချင်းအမည် — Group Voice Chat ထဲ သီချင်းဖွင့်ရန်\n"
-        "/audio သီချင်းအမည် — Group Chat ထဲ Audio ဖိုင်ပို့ရန်\n"
-        "/pause /resume — ခဏရပ်/ပြန်ဖွင့်ရန်\n"
-        "/skip /stop /queue /song /volume 1-200 — Music ထိန်းချုပ်ရန်\n"
-        "မှတ်ချက်: Voice Chat အတွက် MUSIC_API_ID, MUSIC_API_HASH, MUSIC_SESSION_STRING လိုအပ်သည်။\n\n"
-        "🎮 Group Games & Coin Commands:\n"
-        "/games — ဂိမ်း Command စာရင်း\n"
-        "/balance — Coin / Level ကြည့်ရန်\n"
-        "/daily — နေ့စဉ် Coin 50 ယူရန်\n"
-        "/topcoins — Coin Top 10\n"
-        "/quiz /answer 1-4 — Quiz Battle\n"
-        "/fish — ငါးဖမ်းရန်\n"
-        "/hunt — Monster တိုက်ရန်\n"
-        "/spin — Lucky Spin (12 နာရီတစ်ကြိမ်)\n"
-        "/duel — Reply လုပ်ပြီး Duel စိန်ခေါ်ရန်\n"
-        "/duelaccept /dueldecline — Duel လက်ခံ/ငြင်းရန်\n"
-        "/game on|off — Admin: ဂိမ်းဖွင့်/ပိတ်ရန်\n\n"
-        "Keyword ပါဝင်တဲ့ Group စာကို Bot က သတ်မှတ်ထားတဲ့ Reply ဖြင့် ပြန်ဖြေပါမယ်။"
+        "╭━━━ 💗 𝗠𝗬𝗔𝗬𝗘 𝗛𝗘𝗟𝗣 𝗖𝗘𝗡𝗧𝗘𝗥 ━━━╮\n"
+        "┃  မြအေးရဲ့ Command များကို ကဏ္ဍအလိုက်\n"
+        "┃  သီးသန့်ခွဲပြီး လွယ်လွယ်ကူကူ ရှာနိုင်ပါတယ်။\n"
+        "╰━━━━━━━━━━━━━━━━━━━━━━╯\n\n"
+        "📌 လိုချင်တဲ့ကဏ္ဍကို အောက်က Button မှာနှိပ်ပါ။\n"
+        "👮 Admin Command အချို့ကို Group Admin များသာ သုံးနိုင်ပါတယ်။"
     )
-    await update.effective_message.reply_text(text)
+    keyboard = InlineKeyboardMarkup([
+        [InlineKeyboardButton("🤖 Auto Reply စနစ်", callback_data="help:auto"),
+         InlineKeyboardButton("🛡️ Group Security", callback_data="help:security")],
+        [InlineKeyboardButton("👥 Group & Member Tools", callback_data="help:members"),
+         InlineKeyboardButton("🎵 Music Player", callback_data="help:music")],
+        [InlineKeyboardButton("🎮 Games & Coins", callback_data="help:games"),
+         InlineKeyboardButton("💗 Relationship & Waifu", callback_data="help:extras")],
+        [InlineKeyboardButton("👑 Owner Commands", callback_data="help:owner")],
+    ])
+    return text, keyboard
+
+
+async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    text, keyboard = build_help_menu()
+    await update.effective_message.reply_text(text, reply_markup=keyboard)
+
+
+async def help_category_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    query = update.callback_query
+    if not query or not query.message:
+        return
+    await query.answer()
+    category = query.data.split(":", 1)[1]
+    sections = {
+        "auto": (
+            "╭━━ 🤖 𝗔𝗨𝗧𝗢 𝗥𝗘𝗣𝗟𝗬 ━━╮\n"
+            "┃ Keyword Reply • Media Reply • Learning\n"
+            "╰━━━━━━━━━━━━━━━━━━╯\n\n"
+            "➕ 𝗥𝗘𝗣𝗟𝗬 𝗠𝗔𝗡𝗔𝗚𝗘𝗠𝗘𝗡𝗧\n"
+            "/addreply keyword | reply — Reply အသစ်ထည့်ရန်\n"
+            "/addrandom keyword | A || B — Random Reply ထည့်ရန်\n"
+            "/editreply ID | text — Reply ပြင်ရန်\n"
+            "/delreply ID — Reply ဖျက်ရန်\n"
+            "/listreplies — Reply စာရင်းကြည့်ရန်\n"
+            "/replytoggle ID on|off — Reply တစ်ခုဖွင့်/ပိတ်\n"
+            "/setreplymode ID exact|contains|startswith|regex — Match Mode\n\n"
+            "⚙️ 𝗔𝗨𝗧𝗢 𝗥𝗘𝗣𝗟𝗬 𝗦𝗘𝗧𝗧𝗜𝗡𝗚𝗦\n"
+            "/autoreply on|off — Auto Reply ဖွင့်/ပိတ်\n"
+            "/setmode exact|contains|startswith — Keyword စစ်နည်း\n"
+            "/setchance 0-100 — Reply ဖြစ်နိုင်ခြေ\n"
+            "/setcooldown 0-3600 — User တစ်ဦးချင်းစောင့်ချိန်\n"
+            "/setgroupcooldown 0-3600 — Group စောင့်ချိန်\n"
+            "/setpriority ID | -100..100 — Reply ဦးစားပေးမှု\n"
+            "/setlang my|en|both — Help ဘာသာစကား\n"
+            "/replysettings — Auto Reply Settings ကြည့်ရန်\n"
+            "/stats — Reply စာရင်းအင်း\n\n"
+            "🧠 𝗖𝗛𝗔𝗧 𝗟𝗘𝗔𝗥𝗡𝗜𝗡𝗚\n"
+            "/learned — သင်ယူထားသော စကားတွဲများ\n"
+            "/forgetlearned ID — သင်ယူထားသော စကားတွဲဖျက်ရန်\n"
+            "/setlearnthreshold 50-95 — တူညီမှုအဆင့်သတ်မှတ်ရန်\n\n"
+            "🖼️ Media Reply ထည့်ရန် — Photo / GIF / Video ကို Reply လုပ်ပြီး /addreply keyword ပို့ပါ။"
+        ),
+        "security": (
+            "╭━━ 🛡️ 𝗚𝗥𝗢𝗨𝗣 𝗦𝗘𝗖𝗨𝗥𝗜𝗧𝗬 ━━╮\n"
+            "┃ Spam • Scam • Raid • Moderation\n"
+            "╰━━━━━━━━━━━━━━━━━━━━╯\n\n"
+            "🔐 𝗣𝗥𝗢𝗧𝗘𝗖𝗧𝗜𝗢𝗡\n"
+            "/security on|off — Security Master ဖွင့်/ပိတ်\n"
+            "/protection status — Pro Max အခြေအနေ\n"
+            "/protection on|off — Pro Protection ဖွင့်/ပိတ်\n"
+            "/protection flood|caps|emoji|scam|edit on|off — တစ်ခုချင်းစီထိန်းချုပ်ရန်\n"
+            "/antilink on|off — ခွင့်မပြုသော Link ဖျက်ရန်\n"
+            "/antispam on|off — Spam စာများကာကွယ်ရန်\n"
+            "/setflood 0-30 — Flood Limit သတ်မှတ်ရန်\n"
+            "/forwardlock on|off — Forward Lock\n"
+            "/servicemsg — Join/Leave/Pin Service Message စီမံရန်\n\n"
+            "🚨 𝗥𝗔𝗜𝗗 & 𝗩𝗘𝗥𝗜𝗙𝗜𝗖𝗔𝗧𝗜𝗢𝗡\n"
+            "/raidguard status|on|off — Join Raid ကာကွယ်ရန်\n"
+            "/raidguard 8 60 — 60 sec အတွင်း Join 8 ယောက်ကို Alert\n"
+            "/setraidlimit 3 — Anti-Nuke Alert Threshold\n"
+            "/verify on|off|status — Member Verification\n"
+            "/verifytime 120 — Verify အချိန်သတ်မှတ်ရန်\n"
+            "/verifypending — Pending Member စာရင်း\n"
+            "/securityhealth — Bot Permission စစ်ရန်\n"
+            "/securitylogs 10 — Security မှတ်တမ်းကြည့်ရန်\n"
+            "/reportrisk — Report Abuse Risk စစ်ရန်\n\n"
+            "⚖️ 𝗠𝗢𝗗𝗘𝗥𝗔𝗧𝗜𝗢𝗡\n"
+            "/warn — Reply လုပ်ထားသူကို Warn\n"
+            "/warns — Warn History\n"
+            "/resetwarn — Warn History ရှင်းရန်\n"
+            "/setwarnlimit 3 — Warn Limit\n"
+            "/setwarnaction mute|kick|ban — Warn ပြည့်လျှင် အရေးယူရန်\n"
+            "/mute /unmute — Member Mute / Unmute\n"
+            "/tempban /unban — ယာယီ Ban / Unban\n"
+            "/adultfilter on|off — 18+ စာသား Filter\n"
+            "/addfilterword /listfilterwords /delfilterword — Blocked Phrase စီမံရန်\n"
+            "/memberaccess allow|deny|remove USER_ID — Member Access\n"
+            "/contentlock contact|location|poll|game on|off — Content Lock\n"
+            "/emergency on|off|status — Emergency Lockdown"
+        ),
+        "members": (
+            "╭━━ 👥 𝗚𝗥𝗢𝗨𝗣 & 𝗠𝗘𝗠𝗕𝗘𝗥 ━━╮\n"
+            "┃ Welcome • Rules • Reports • Admin Tools\n"
+            "╰━━━━━━━━━━━━━━━━━━━━━━╯\n\n"
+            "👋 𝗪𝗘𝗟𝗖𝗢𝗠𝗘 & 𝗚𝗢𝗢𝗗𝗕𝗬𝗘\n"
+            "/setwelcome on|off — Welcome ဖွင့်/ပိတ်\n"
+            "/setgoodbye on|off — Goodbye ဖွင့်/ပိတ်\n"
+            "/setwelcometext စာသား — Welcome စာပြင်ရန်\n"
+            "/setgoodbyetext စာသား — Goodbye စာပြင်ရန်\n"
+            "/welcomepreview — Welcome Preview\n"
+            "/goodbyepreview — Goodbye Preview\n"
+            "/resetwelcome /resetgoodbye — မူလစာပြန်ထားရန်\n\n"
+            "📜 𝗚𝗥𝗢𝗨𝗣 𝗠𝗔𝗡𝗔𝗚𝗘𝗠𝗘𝗡𝗧\n"
+            "/panel — Group Control Panel\n"
+            "/setrules စည်းကမ်းစာသား — Group Rules သတ်မှတ်ရန်\n"
+            "/rules — Group Rules ကြည့်ရန်\n"
+            "/lock /unlock — Group စာပို့ခွင့် Lock / Unlock\n"
+            "/reports — Admin Report စာရင်း\n"
+            "/closereport ID — Report ပိတ်ရန်\n\n"
+            "🙋 𝗠𝗘𝗠𝗕𝗘𝗥 𝗧𝗢𝗢𝗟𝗦\n"
+            "/id — User ID / Chat ID\n"
+            "/profile — Member Profile\n"
+            "/afk အကြောင်းပြချက် — AFK သတ်မှတ်ရန်\n"
+            "/report အကြောင်းပြချက် — Admin ထံ Report ပို့ရန်\n"
+            "/note စာသား — ကိုယ်ပိုင် Note သိမ်းရန်\n"
+            "/notes — Note စာရင်း\n"
+            "/delnote ID — Note ဖျက်ရန်"
+        ),
+        "music": (
+            "╭━━ 🎵 𝗠𝗨𝗦𝗜𝗖 𝗣𝗟𝗔𝗬𝗘𝗥 ━━╮\n"
+            "┃ Voice Chat • Chat Audio • Player Controls\n"
+            "╰━━━━━━━━━━━━━━━━━━━━╯\n\n"
+            "/play သီချင်းအမည် — Group Voice Chat ထဲဖွင့်ရန်\n"
+            "/audio သီချင်းအမည် — Group ထဲ Audio File ပို့ရန်\n"
+            "/pause — သီချင်းခဏရပ်ရန်\n"
+            "/resume — ပြန်ဖွင့်ရန်\n"
+            "/skip — နောက်သီချင်းသို့သွားရန်\n"
+            "/stop — Music ရပ်ပြီး Queue ရှင်းရန်\n"
+            "/queue — Queue စာရင်းကြည့်ရန်\n"
+            "/song — လက်ရှိသီချင်းကြည့်ရန်\n"
+            "/volume 1-200 — အသံအတိုးအကျယ်ပြောင်းရန်\n\n"
+            "💡 Voice Chat Music အတွက် Music Assistant Session ချိတ်ထားရန်နှင့် Group Voice Chat ဖွင့်ထားရန် လိုအပ်ပါတယ်။"
+        ),
+        "games": (
+            "╭━━ 🎮 𝗚𝗔𝗠𝗘𝗦 & 𝗖𝗢𝗜𝗡𝗦 ━━╮\n"
+            "┃ Play • Earn • Compete\n"
+            "╰━━━━━━━━━━━━━━━━━━━━╯\n\n"
+            "🪙 𝗖𝗢𝗜𝗡𝗦 & 𝗥𝗔𝗡𝗞𝗜𝗡𝗚\n"
+            "/games — Game Command စာရင်း\n"
+            "/balance — Coin / Level ကြည့်ရန်\n"
+            "/daily — နေ့စဉ် Coin ယူရန်\n"
+            "/topcoins — Coin Leaderboard\n"
+            "/rank — Player Rank\n"
+            "/toprank — XP / Rank Leaderboard\n"
+            "/redeem CODE — Promo Code ဖြည့်ရန်\n\n"
+            "🎲 𝗚𝗥𝗢𝗨𝗣 𝗚𝗔𝗠𝗘𝗦\n"
+            "/quiz — Quiz စတင်ရန်\n"
+            "/answer 1-4 — Quiz ဖြေဆိုရန်\n"
+            "/fish — ငါးဖမ်းရန်\n"
+            "/hunt — Monster Hunt\n"
+            "/spin — Lucky Spin\n"
+            "/mines — Minefield စတင်ရန်\n"
+            "/pick 1-25 — Minefield နေရာရွေးရန်\n"
+            "/cashout — ဆုကြေးထုတ်ရန်\n"
+            "/duel — Member ကို Duel စိန်ခေါ်ရန်\n"
+            "/duelaccept /dueldecline — Duel လက်ခံ/ငြင်းရန်\n"
+            "/game on|off — Admin က Group Games ဖွင့်/ပိတ်ရန်\n\n"
+            "🧙 𝗥𝗣𝗚 𝗖𝗢𝗠𝗠𝗔𝗡𝗗𝗦\n"
+            "/rpg /missions /missionclaim /achievements\n"
+            "/shop /buy /inventory /equip /rpgdaily\n"
+            "/adventure /rpgtop /guild /guildtop\n"
+            "/gear /gearbuy /gearequip /boss /bossattack\n"
+            "/ultimate /dungeon /summon /heroes /treasure"
+        ),
+        "extras": (
+            "╭━━ 💗 𝗥𝗘𝗟𝗔𝗧𝗜𝗢𝗡𝗦𝗛𝗜𝗣 & 𝗪𝗔𝗜𝗙𝗨 ━━╮\n"
+            "┃ Optional Social & Collectible Features\n"
+            "╰━━━━━━━━━━━━━━━━━━━━━━━━╯\n\n"
+            "💞 𝗥𝗘𝗟𝗔𝗧𝗜𝗢𝗡𝗦𝗛𝗜𝗣 (18+)\n"
+            "/love — Relationship Menu\n"
+            "/loveprofile — Private Chat မှ Profile ပြင်ရန်\n"
+            "/lovepublish — Consent / Channel Check ပြီး Publish\n"
+            "/lovesearch — Profile ရှာရန်\n"
+            "/loveposts on|off — Group Post ခွင့်ပြုရန် (Admin)\n"
+            "/lovedm on|off — DM Post ခွင့်ပြုရန်\n"
+            "/loveblock USER_ID /loveunblock USER_ID — Block / Unblock\n"
+            "/lovedeleteposts — ကိုယ့် Post ဖျက်ရန်\n"
+            "/lovechannel add|remove|list — Owner Channel Settings\n"
+            "/lovechannels — Owner Channel စာရင်း\n"
+            "/lovereports — Owner Relationship Reports\n\n"
+            "🌸 𝗪𝗔𝗜𝗙𝗨 𝗖𝗔𝗥𝗗𝗦\n"
+            "/harem — ကိုယ့် Waifu Collection ကြည့်ရန်\n"
+            "/waifuadd — Owner က Photo Reply ဖြင့် Card ထည့်ရန်\n"
+            "/waifudrop — Admin က Card Drop လုပ်ရန်\n"
+            "/waifuauto — Auto Drop ဖွင့်/ပိတ်ရန်\n"
+            "/waifuinterval — Drop ကြား Message အရေအတွက်သတ်မှတ်ရန်"
+        ),
+        "owner": (
+            "╭━━ 👑 𝗢𝗪𝗡𝗘𝗥 𝗖𝗢𝗡𝗧𝗥𝗢𝗟 ━━╮\n"
+            "┃ Bot Owner သာ အသုံးပြုနိုင်သော Commands\n"
+            "╰━━━━━━━━━━━━━━━━━━━━╯\n\n"
+            "/owner — Owner Control Panel\n"
+            "/ownerban USER_ID အကြောင်းပြချက် — Bot Access ပိတ်ရန်\n"
+            "/ownerunban USER_ID — Bot Access ပြန်ဖွင့်ရန်\n"
+            "/backup — Database Backup ရယူရန်\n"
+            "/importsqlite — Old SQLite Backup Import\n"
+            "/ad groups|users|all — Announcement ပို့ရန်\n"
+            "/adstats — Broadcast စာရင်းကြည့်ရန်\n"
+            "/codecreate — Coin Promo Code ဖန်တီးရန်\n"
+            "/coderevoke CODE — Promo Code ပိတ်ရန်\n"
+            "/codestats — Promo Code စာရင်းကြည့်ရန်\n"
+            "/getfileid — Start Banner File ID ရယူရန်"
+        ),
+    }
+    body = sections.get(category)
+    if not body:
+        await query.answer("ကဏ္ဍကို မတွေ့ပါ။", show_alert=True)
+        return
+    keyboard = InlineKeyboardMarkup([
+        [InlineKeyboardButton("📚 Help Center သို့ပြန်ရန်", callback_data="help:home")],
+        [InlineKeyboardButton("🏠 Main Menu", callback_data="start:menu")],
+    ])
+    if category == "home":
+        text, markup = build_help_menu()
+        await query.edit_message_text(text, reply_markup=markup)
+        return
+    await query.edit_message_text(body, reply_markup=keyboard)
+
+
 
 
 async def add_reply(update, context):
@@ -2327,6 +2398,8 @@ async def post_init(app):
         ("help", "Help and commands"),
         ("games", "Group games and coin commands"),
         ("play", "Play a YouTube song in group voice chat"),
+        ("audio", "Send a song as chat audio"),
+        ("panel", "Open group admin control panel"),
         ("pause", "Pause music"),
         ("resume", "Resume music"),
         ("skip", "Skip current song"),
@@ -2516,6 +2589,7 @@ def main():
     app.add_handler(MessageHandler(filters.ALL, track_chats), group=-10)
     app.add_handler(MessageHandler(filters.ALL, check_afk_mention), group=-9)
     app.add_handler(CommandHandler("help", help_command))
+    app.add_handler(CallbackQueryHandler(help_category_callback, pattern=r"^help:"))
     for music_handler in music_handlers():
         app.add_handler(music_handler)
     for waifu_handler in waifu_handlers():
