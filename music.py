@@ -334,7 +334,9 @@ async def _search_download(query, codec="opus"):
         for source_name, source_query in sources:
             # YouTube changes its player APIs frequently. Try clients that do
             # not require a PO token first, then the normal provider-backed path.
-            clients = ["android_vr", "web_embedded", "default"] if source_name == "YouTube" else ["default"]
+            # Current yt-dlp guidance recommends mweb with a PO-token provider.
+            # Keep the bgutil provider enabled for mweb; other clients are fallback attempts.
+            clients = ["mweb", "android_vr", "web_embedded", "default"] if source_name == "YouTube" else ["default"]
             for player_client in clients:
                 options = dict(base_options)
                 if source_name == "YouTube":
@@ -343,7 +345,8 @@ async def _search_download(query, codec="opus"):
                         args.pop("youtube", None)
                     else:
                         args["youtube"] = {"player_client": [player_client]}
-                        args.pop("youtubepot-bgutilhttp", None)
+                        if player_client != "mweb":
+                            args.pop("youtubepot-bgutilhttp", None)
                     options["extractor_args"] = args
                 else:
                     options.pop("js_runtimes", None)
