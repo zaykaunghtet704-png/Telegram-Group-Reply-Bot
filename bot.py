@@ -318,6 +318,32 @@ def start_welcome_text(user):
     )
 
 
+async def get_start_image_file_id(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    user = update.effective_user
+    message = update.effective_message
+    if not user or user.id != OWNER_ID:
+        await message.reply_text("ဒီ command ကို Bot Owner သာ အသုံးပြုနိုင်ပါတယ်။")
+        return
+    target = message.reply_to_message if message else None
+    if not target:
+        await message.reply_text("Banner ပုံကို အရင်ပို့ပါ။ ပြီးရင် အဲဒီပုံကို Reply လုပ်ပြီး /getfileid ပို့ပါ။")
+        return
+    if target.photo:
+        file_id = target.photo[-1].file_id
+    elif target.document and (target.document.mime_type or "").startswith("image/"):
+        file_id = target.document.file_id
+    else:
+        await message.reply_text("ဓာတ်ပုံ (Photo) ကို Reply လုပ်ပြီး /getfileid ပို့ပါ။")
+        return
+    await message.reply_text(
+        "✅ Banner Photo File ID ရပါပြီ။\n\n"
+        "Render → Environment ထဲမှာ ဒီ Variable ကို ထည့်ပါ။\n"
+        "Key: START_IMAGE_FILE_ID\n"
+        f"Value: {file_id}\n\n"
+        "Save ပြီး Deploy လုပ်ပါ။"
+    )
+
+
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user = update.effective_user
     if user and update.effective_chat and update.effective_chat.type == "private":
@@ -2395,6 +2421,7 @@ def main():
     app = Application.builder().token(BOT_TOKEN).concurrent_updates(12).post_init(post_init).post_shutdown(post_shutdown).build()
     app.add_handler(TypeHandler(Update, global_access_guard), group=-20)
     app.add_handler(CommandHandler("start", start))
+    app.add_handler(CommandHandler("getfileid", get_start_image_file_id))
     app.add_handler(CallbackQueryHandler(start_menu_callback, pattern=r"^start:"))
     app.add_handler(CallbackQueryHandler(rpg_menu_callback, pattern=r"^rpg:"))
     app.add_handler(CallbackQueryHandler(rpg_ultimate_callback, pattern=r"^rpgx:"))
