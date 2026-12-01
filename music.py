@@ -301,7 +301,7 @@ async def play_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not query:
         await msg.reply_text("အသုံးပြုပုံ: /play သီချင်းအမည်")
         return
-    status = await msg.reply_text("🔎 YouTube မှာ သီချင်းရှာနေပါတယ်...")
+    status = await msg.reply_text("🔎 YouTube / SoundCloud မှာ သီချင်းရှာနေပါတယ်...")
     track = None
     try:
         track = await _search_download(query)
