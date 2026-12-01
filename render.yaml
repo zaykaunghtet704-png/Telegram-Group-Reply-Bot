@@ -2,7 +2,7 @@ services:
   - type: web
     name: telegram-group-auto-reply-bot
     runtime: python
-    buildCommand: pip install -r requirements.txt
+    buildCommand: apt-get update && apt-get install -y ffmpeg curl ca-certificates && curl -fsSL https://deno.land/install.sh | DENO_INSTALL=/opt/render/project/.deno sh && pip install -r requirements.txt
     startCommand: python bot.py
     envVars:
       - key: BOT_TOKEN
