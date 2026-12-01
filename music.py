@@ -89,8 +89,11 @@ async def stop_music():
     _calls = None
 
 
-async def _search_download(query):
-    """Search YouTube and download one audio track; return metadata and path."""
+async def _search_download(query, codec="opus"):
+    """Search YouTube and download one audio track; return metadata and path.
+
+    Opus is used for voice-chat streaming; MP3 is used for Telegram chat audio.
+    """
     import yt_dlp
 
     folder = tempfile.mkdtemp(prefix="myae_music_")
@@ -105,7 +108,7 @@ async def _search_download(query):
         "match_filter": yt_dlp.utils.match_filter_func("duration <= 1800"),
         "postprocessors": [{
             "key": "FFmpegExtractAudio",
-            "preferredcodec": "opus",
+            "preferredcodec": codec,
             "preferredquality": "128",
         }],
     }
@@ -118,7 +121,7 @@ async def _search_download(query):
             if not info:
                 raise ValueError("သီချင်းမတွေ့ပါ။")
             path = ydl.prepare_filename(info)
-            path = str(Path(path).with_suffix(".opus"))
+            path = str(Path(path).with_suffix(f".{codec}"))
             if not os.path.exists(path):
                 candidates = list(Path(folder).glob("*"))
                 path = str(candidates[0]) if candidates else path
@@ -197,6 +200,39 @@ async def play_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         _cleanup_track(track)
         log.exception("Music play failed")
         await status.edit_text(f"❌ သီချင်းဖွင့်မရပါ။ Voice Chat ဖွင့်ထားပြီး Assistant ကို Group ထဲထည့်ထားပါ။\n{str(exc)[:250]}")
+
+
+async def audio_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Send a searched track as a regular Telegram audio message."""
+    msg = update.effective_message
+    query = " ".join(context.args).strip()
+    if not query:
+        await msg.reply_text("အသုံးပြုပုံ: /audio သီချင်းအမည်")
+        return
+
+    status = await msg.reply_text("🎧 Chat Audio အတွက် သီချင်းရှာနေပါတယ်...")
+    track = None
+    try:
+        track = await _search_download(query, codec="mp3")
+        await msg.reply_audio(
+            audio=track["path"],
+            title=track["title"][:64],
+            performer="မြအေး Music",
+            duration=track["duration"] or None,
+            caption=f"🎵 {track['title']}\n💜 မြအေး Music",
+            read_timeout=120,
+            write_timeout=120,
+            connect_timeout=30,
+            pool_timeout=30,
+        )
+        await status.delete()
+    except Exception as exc:
+        log.exception("Chat audio send failed")
+        await status.edit_text(
+            f"❌ Chat Audio ပို့မရပါ။ ခဏနေပြန်စမ်းပါ။\\n{str(exc)[:200]}"
+        )
+    finally:
+        _cleanup_track(track)
 
 
 async def pause_command(update, context):
@@ -300,6 +336,7 @@ async def song_command(update, context):
 def music_handlers():
     return [
         CommandHandler("play", play_command),
+        CommandHandler("audio", audio_command),
         CommandHandler("pause", pause_command),
         CommandHandler("resume", resume_command),
         CommandHandler("skip", skip_command),
