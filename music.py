@@ -145,19 +145,21 @@ async def _search_download(query, codec="opus"):
     }
 
     def work():
-        # Mirror the working approach used by maintained voice-chat players:
-        # download the YouTube audio first, then hand a local file to PyTgCalls.
-        # Try Android VR first (a commonly working YouTube player client), then
-        # fall back to YouTube's TV client if the first player response fails.
-        profiles = ("android_vr", "tv_samsung")
+        # Let the current yt-dlp release choose its maintained default clients.
+        # Render installs Deno and we explicitly enable it below so yt-dlp can
+        # solve YouTube's JavaScript challenges. Only use alternate client sets
+        # as fallbacks; do not pin android_vr/tv_samsung as the only clients.
+        profiles = (None, "default,-web_embedded", "mweb")
         last_error = None
         info = None
-        ydl = None
         for player_client in profiles:
             options = dict(base_options)
-            options["extractor_args"] = {
-                "youtube": {"player_client": [player_client]}
-            }
+            options["js_runtimes"] = ["deno:/opt/render/project/.deno/bin/deno"]
+            if player_client:
+                options["extractor_args"] = {
+                    "youtube": {"player_client": [player_client]}
+                }
+            ydl = None
             try:
                 ydl = yt_dlp.YoutubeDL(options)
                 info = ydl.extract_info(query, download=True)
@@ -168,7 +170,8 @@ async def _search_download(query, codec="opus"):
                 raise ValueError("သီချင်းမတွေ့ပါ။")
             except Exception as exc:
                 last_error = exc
-                # Remove any partial output before trying the next client.
+                # This download has its own temporary folder, so partial files
+                # can be safely removed before trying the next client profile.
                 for partial in Path(folder).glob("*"):
                     if partial.is_file():
                         try:
@@ -179,10 +182,9 @@ async def _search_download(query, codec="opus"):
             finally:
                 if ydl:
                     ydl.close()
-                    ydl = None
         if not info:
             raise RuntimeError(
-                f"YouTube player clients နှစ်မျိုးလုံး မအောင်မြင်ပါ: {last_error}"
+                f"YouTube download မအောင်မြင်ပါ: {last_error}"
             )
         # Derive the final audio filename from the original media filename.
         source_path = Path(folder) / f"{info.get('id')}.{info.get('ext')}"
