@@ -286,14 +286,36 @@ async def send_reply(message, row):
         await message.reply_document(file_id, **kwargs)
 
 
-def start_keyboard():
+def start_keyboard(bot_username=""):
+    add_url = f"https://t.me/{bot_username}?startgroup=true" if bot_username else "https://t.me/myaayech"
     return InlineKeyboardMarkup([
         [
-            InlineKeyboardButton("👑 Owner", url="https://t.me/Alcohol_1752"),
+            InlineKeyboardButton("📋 Main Menu", callback_data="start:menu"),
+            InlineKeyboardButton("📖 Help", callback_data="start:help"),
+        ],
+        [
+            InlineKeyboardButton("➕ Add to Group", url=add_url),
             InlineKeyboardButton("📢 Channel", url="https://t.me/myaayech"),
         ],
-        [InlineKeyboardButton("📖 Bot Help", callback_data="start:help")],
+        [InlineKeyboardButton("👑 Contact Owner", url="https://t.me/Alcohol_1752")],
     ])
+
+
+def start_welcome_text(user):
+    name = (user.first_name or "မိတ်ဆွေ") if user else "မိတ်ဆွေ"
+    return (
+        f"💗 မင်္ဂလာပါ {name} ရေ — မြအေးမှ ကြိုဆိုပါတယ်။\n"
+        "╭━━━━━━━━━━━━━━━━━━━━╮\n"
+        "       ✨ 𝗠𝗬𝗔𝗬𝗘 • 𝗣𝗥𝗢 𝗕𝗢𝗧 ✨\n"
+        "╰━━━━━━━━━━━━━━━━━━━━╯\n\n"
+        "🤖 Smart Auto Reply • Chat Learning\n"
+        "🛡️ Group Security • Anti-Spam • Admin Tools\n"
+        "👥 Welcome • Member Tools • Reports\n"
+        "🎮 Group Games • 🪙 Coins • 🎵 Music\n"
+        "💗 Relationship & Waifu Features\n\n"
+        "မြအေးကို Group ထဲခေါ်ပြီး စတင်အသုံးပြုနိုင်ပါပြီ။\n"
+        "အောက်က Main Menu မှာ လုပ်ဆောင်ချက်တွေကို ရွေးချယ်ပါ။"
+    )
 
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -317,37 +339,102 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
         if group_id and not GAME_WEBAPP_URL:
             await update.effective_message.reply_text("3D Game Service URL မသတ်မှတ်ရသေးပါ။ Render Blueprint ကို Sync လုပ်ပါ။")
             return
-    await update.effective_message.reply_text(
-        "💗 𝗠𝗬𝗔𝗬𝗘 • မြအေး 💗\n"
-        "╭━━━━━━━━━━━━━━━━━━━━╮\n"
-        "       ✨ 𝗬𝗢𝗨𝗥 𝗚𝗥𝗢𝗨𝗣 𝗙𝗥𝗜𝗘𝗡𝗗 ✨\n"
-        "╰━━━━━━━━━━━━━━━━━━━━╯\n\n"
-        "💬 မြအေးနဲ့ စကားပြောလို့ရတယ်နော်။\n"
-        "🎮 Coin စု၊ Level တက်ပြီး ဂိမ်းတွေလည်း ဆော့လို့ရတယ်။\n"
-        "🎰 Spin • 🎣 Fish • ⚔️ Hunt • 💣 Mines • 🧠 Quiz • 🥊 Duel\n"
-        "🛡️ Auto Reply • Security • Admin Tools လည်း ပါတယ်။\n\n"
-        "မြအေးကို Group ထဲမှာ ခေါ်လိုက်ပါနော် 💗\n"
-        "ဂိမ်းစာရင်းကြည့်ရန် /games ကိုနှိပ်ပါ။",
-        reply_markup=start_keyboard(),
-    )
+
+    text = start_welcome_text(user)
+    keyboard = start_keyboard(getattr(context.bot, "username", ""))
+    # Set START_IMAGE_FILE_ID in Render to show a custom welcome banner.
+    # If it is unset, the bot sends the same polished welcome as a text message.
+    welcome_image = os.getenv("START_IMAGE_FILE_ID", "").strip()
+    if welcome_image:
+        await update.effective_message.reply_photo(
+            photo=welcome_image,
+            caption=text,
+            reply_markup=keyboard,
+        )
+    else:
+        await update.effective_message.reply_text(text, reply_markup=keyboard)
 
 
 async def start_menu_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
     await query.answer()
+
+    home_text = start_welcome_text(query.from_user)
+    menu_text = (
+        "📋 𝗠𝗬𝗔𝗬𝗘 — MAIN MENU\n\n"
+        "အောက်ပါကဏ္ဍတစ်ခုကို ရွေးချယ်ပါ။\n\n"
+        "🤖 Auto Reply — စကားဝိုင်းမှ သင်ယူပြီး Reply ပြန်ပေးခြင်း\n"
+        "🛡️ Group Protection — Spam, Link, Raid နှင့် Admin Tools\n"
+        "👥 Member Tools — Welcome, AFK, Profile နှင့် Reports\n"
+        "🎮 Games & Coins — Group Game နှင့် Coin စနစ်\n"
+        "🎵 Extras — Music, Relationship နှင့် Waifu"
+    )
+    menu_keyboard = InlineKeyboardMarkup([
+        [InlineKeyboardButton("🤖 Auto Reply", callback_data="start:autoreply"),
+         InlineKeyboardButton("🛡️ Security", callback_data="start:security")],
+        [InlineKeyboardButton("👥 Member Tools", callback_data="start:members"),
+         InlineKeyboardButton("🎮 Games & Coins", callback_data="start:games")],
+        [InlineKeyboardButton("🎵 Music & Extras", callback_data="start:extras")],
+        [InlineKeyboardButton("📖 Full Help", callback_data="start:help")],
+        [InlineKeyboardButton("⬅️ Back to Welcome", callback_data="start:home")],
+    ])
+
+    def edit_screen(text, markup):
+        message = query.message
+        if message and message.photo:
+            return query.edit_message_caption(caption=text, reply_markup=markup)
+        return query.edit_message_text(text=text, reply_markup=markup)
+
     if query.data == "start:home":
-        await query.edit_message_text(
-            "💗 𝗠𝗬𝗔𝗬𝗘 • မြအေး 💗\n"
-            "╭━━━━━━━━━━━━━━━━━━━━╮\n"
-            "       ✨ 𝗬𝗢𝗨𝗥 𝗚𝗥𝗢𝗨𝗣 𝗙𝗥𝗜𝗘𝗡𝗗 ✨\n"
-            "╰━━━━━━━━━━━━━━━━━━━━╯\n\n"
-            "💬 မြအေးနဲ့ စကားပြောလို့ရတယ်နော်။\n"
-            "🎮 Coin စု၊ Level တက်ပြီး ဂိမ်းတွေလည်း ဆော့လို့ရတယ်။\n"
-            "🎰 Spin • 🎣 Fish • ⚔️ Hunt • 💣 Mines • 🧠 Quiz • 🥊 Duel\n"
-            "🛡️ Auto Reply • Security • Admin Tools လည်း ပါတယ်။\n\n"
-            "မြအေးကို Group ထဲမှာ ခေါ်လိုက်ပါနော် 💗\n"
-            "ဂိမ်းစာရင်းကြည့်ရန် /games ကိုနှိပ်ပါ။",
-            reply_markup=start_keyboard(),
+        await edit_screen(home_text, start_keyboard(getattr(context.bot, "username", "")))
+        return
+    if query.data == "start:menu":
+        await edit_screen(menu_text, menu_keyboard)
+        return
+
+    sections = {
+        "start:autoreply": (
+            "🤖 SMART AUTO REPLY\n\n"
+            "• Keyword နဲ့ စာသား၊ ဓာတ်ပုံ၊ GIF၊ Video Reply ထည့်နိုင်ပါတယ်။\n"
+            "• Exact / Contains / Startswith စနစ်များ ပါဝင်ပါတယ်။\n"
+            "• Group စကားဝိုင်းမှ သင်ယူပြီး Reply ပြန်နိုင်ပါတယ်။\n"
+            "• /addreply, /listreplies, /autoreply ဖြင့် စီမံပါ။"
+        ),
+        "start:security": (
+            "🛡️ GROUP SECURITY\n\n"
+            "• Anti-Spam, Anti-Link, Flood နှင့် Scam စစ်ဆေးမှု\n"
+            "• Warn, Mute, Tempban နှင့် Ban Tools\n"
+            "• CAPTCHA Verification, Anti-Raid နှင့် Forward Lock\n"
+            "• /protection, /verify, /securityhealth ဖြင့် စီမံပါ။"
+        ),
+        "start:members": (
+            "👥 MEMBER TOOLS\n\n"
+            "• Welcome / Goodbye စာများ\n"
+            "• Profile, AFK, Notes နှင့် Member ID\n"
+            "• Admin ထံ Report တင်ခြင်းနှင့် Report စီမံခြင်း\n"
+            "• /help မှ အသုံးပြုပုံအပြည့်အစုံ ကြည့်ပါ။"
+        ),
+        "start:games": (
+            "🎮 GAMES & COINS\n\n"
+            "• Quiz, Fish, Hunt, Mines, Spin နှင့် Duel\n"
+            "• Daily Coins, Balance နှင့် Leaderboards\n"
+            "• /games ဖြင့် Game Commands ကြည့်ပါ။"
+        ),
+        "start:extras": (
+            "🎵 MUSIC & EXTRAS\n\n"
+            "• Group Music Controls\n"
+            "• Relationship Features\n"
+            "• Waifu Cards & Drops\n"
+            "• အသုံးပြုနိုင်မှုသည် Group Setting နှင့် Bot Permission ပေါ်မူတည်နိုင်ပါတယ်။"
+        ),
+    }
+    if query.data in sections:
+        await edit_screen(
+            sections[query.data],
+            InlineKeyboardMarkup([
+                [InlineKeyboardButton("📋 Main Menu", callback_data="start:menu")],
+                [InlineKeyboardButton("⬅️ Back to Welcome", callback_data="start:home")],
+            ]),
         )
         return
 
@@ -372,13 +459,13 @@ async def start_menu_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
         "• /emergency on|off|status — အရေးပေါ် Group Lockdown\n"
         "မှတ်ချက်: Pro Protection ကို ပုံမှန်အားဖြင့် OFF ထားပြီး Admin က ကိုယ်တိုင်ဖွင့်ရပါမယ်။\n"
         "Scam/Fake Admin စစ်ဆေးမှုများသည် ခန့်မှန်းစနစ်ဖြစ်ပြီး Telegram native Report ကို Bot မမြင်နိုင်ပါ။\n\n"
-        "💘 4. Relationship System (18+)\n"
+        "💘 4. Relationship System\n"
         "• Private Chat မှ Profile ဖန်တီး/ပြင်ဆင်ပြီး သဘောတူညီချက်ဖြင့် Publish လုပ်နိုင်သည်။\n"
         "• Channel Join စစ်ဆေးမှု၊ Profile ရှာဖွေမှု၊ Like၊ Report၊ Block / Unblock ပါဝင်သည်။\n"
         "• Group နှင့် DM များတွင် လက်ခံရန် ကိုယ်တိုင် Opt-in လုပ်ထားမှသာ Post ပို့မည်။\n\n"
         "👑 5. Bot Owner Tools\n"
         "• /owner — Owner Control Center\n"
-        "• /ad groups|users|all — ကြော်ငြာပို့ရန် (ကြော်ငြာစာကို Reply လုပ်ပြီး သုံးပါ)\n"
+        "• /ad groups|users|all — ကြော်ငြာပို့ရန်\n"
         "• /adstats — ကြော်ငြာပို့နိုင်သည့် Group/User စာရင်း\n"
         "• /backup — Database Backup ယူရန်\n\n"
         "⚙️ 6. အရေးကြီး Commands\n"
@@ -390,16 +477,16 @@ async def start_menu_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
         "• /security on|off — Security ဖွင့်/ပိတ်ရန်\n"
         "• /rules — Group စည်းကမ်းကြည့်ရန်\n"
         "• /love — Relationship Menu\n\n"
-        "🎁 Coin Code ရရှိထားလျှင် /redeem CODE ဖြင့် Coin ရယူနိုင်ပါတယ်။\n\n"        "အသုံးပြုနိုင်သော Command အားလုံးကို /help မှာ ကြည့်နိုင်ပါတယ်။"
+        "🎁 Coin Code ရရှိထားလျှင် /redeem CODE ဖြင့် Coin ရယူနိုင်ပါတယ်။\n"
+        "အသုံးပြုနိုင်သော Command အားလုံးကို /help မှာ ကြည့်နိုင်ပါတယ်။"
     )
-    await query.edit_message_text(
+    await edit_screen(
         help_text,
-        reply_markup=InlineKeyboardMarkup([[
-            InlineKeyboardButton("⬅️ နောက်သို့", callback_data="start:home")
-        ]]),
+        InlineKeyboardMarkup([
+            [InlineKeyboardButton("📋 Main Menu", callback_data="start:menu")],
+            [InlineKeyboardButton("⬅️ Back to Welcome", callback_data="start:home")],
+        ]),
     )
-
-
 
 def register_seen_update(update):
     chat = update.effective_chat
