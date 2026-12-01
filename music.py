@@ -403,38 +403,67 @@ async def _play_next(chat_id):
 
 
 async def _ensure_assistant_in_group(update, context):
-    """Verify that the separate music user account has joined this group.
+    """Ensure the Pyrogram assistant joins the group, like established VC bots.
 
-    Telegram Bot API cannot add an arbitrary user account to a group.
-    The assistant account must join through its own Telegram app invite link.
+    Public groups: assistant joins by @username.
+    Private groups: the Bot API exports an invite link and the assistant joins it.
     """
     if not _client:
         raise RuntimeError("Music Assistant account is not connected.")
 
     chat = update.effective_chat
     assistant = await _client.get_me()
+
+    # First resolve the assistant's membership through Bot API. If the Bot API
+    # cannot resolve the peer yet, try the normal join flow below.
     try:
         member = await context.bot.get_chat_member(chat.id, assistant.id)
+        if member.status in ("member", "administrator", "creator"):
+            if not await _warm_peer_cache(chat.id):
+                log.info("Assistant is a member; refreshing Pyrogram peer cache")
+                await _client.get_chat(chat.id)
+            return
+        if member.status == "kicked":
+            raise RuntimeError(
+                "Music Assistant ကို Group မှာ Ban ထားပါတယ်။ Unban လုပ်ပြီး ပြန်စမ်းပါ။"
+            )
+    except RuntimeError:
+        raise
     except Exception as exc:
-        raise RuntimeError(
-            "Music Assistant ကို Group ထဲ ကိုယ်တိုင်ထည့်ပေးပါ။ "
-            "Group Settings → Add Members မှာ Assistant account ကိုရွေးပြီး Join လုပ်ပါ။ "
-            "ပြီးရင် Group ထဲ စာတစ်ကြောင်းပို့ပြီး /play ကို ပြန်စမ်းပါ။"
-        ) from exc
+        log.info("Bot API could not confirm assistant membership; trying auto-join: %s", exc)
 
-    if member.status not in ("member", "administrator", "creator"):
-        raise RuntimeError(
-            "Music Assistant account က Group ထဲ မဝင်ရသေးပါ။ "
-            "Group Settings → Add Members မှာ Assistant account ကို ကိုယ်တိုင်ထည့်ပါ။ "
-            "ဝင်ပြီး Group ထဲ စာတစ်ကြောင်းပို့ကာ /play ကို ပြန်စမ်းပါ။"
-        )
+    try:
+        if chat.username:
+            # Public supergroups/channels can be joined directly by username.
+            await _client.join_chat(chat.username)
+        else:
+            # For private groups, the bot must be an admin allowed to invite users.
+            bot_identity = await context.bot.get_me()
+            bot_member = await context.bot.get_chat_member(chat.id, bot_identity.id)
+            if bot_member.status not in ("administrator", "creator"):
+                raise RuntimeError("Private Group မှာ Bot ကို Admin ပေးပါ။")
+            if not getattr(bot_member, "can_invite_users", False):
+                raise RuntimeError("Bot ရဲ့ Invite Users permission ကို ဖွင့်ပေးပါ။")
+            invite_link = await context.bot.export_chat_invite_link(chat.id)
+            await _client.join_chat(invite_link)
+    except Exception as exc:
+        error_name = type(exc).__name__
+        if error_name not in ("UserAlreadyParticipant", "AlreadyParticipant"):
+            log.exception("Music Assistant auto-join failed for chat %s", chat.id)
+            if isinstance(exc, RuntimeError):
+                raise
+            raise RuntimeError(
+                "Assistant Auto-Join မအောင်မြင်ပါ။ "
+                "Public Group ဆိုရင် username နဲ့ ဝင်ကြည့်ပါ။ "
+                "Private Group ဆိုရင် Bot ကို Admin + Invite Users ခွင့်ပေးပါ။ "
+                f"Telegram error: {str(exc)[:140]}"
+            ) from exc
 
+    # Refresh the assistant's dialog cache so PyTgCalls can resolve the group peer.
+    await asyncio.sleep(1)
     if not await _warm_peer_cache(chat.id):
-        raise RuntimeError(
-            "Assistant က Group ထဲရှိပေမယ့် Telegram Dialog cache ထဲ မပေါ်သေးပါ။ "
-            "Assistant account နဲ့ Group ထဲ စာတစ်ကြောင်းပို့ပြီး /play ကို ပြန်စမ်းပါ။"
-        )
-    await _client.get_chat(chat.id)
+        await _client.get_chat(chat.id)
+    log.info("Music Assistant joined group %s", chat.id)
 
 
 async def play_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
