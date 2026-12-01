@@ -158,12 +158,16 @@ async def _search_download(query, codec="opus"):
                 "base_url": os.getenv("MUSIC_POT_PROVIDER_URL", "http://127.0.0.1:4416")
             }
         },
-        "postprocessors": [{
-            "key": "FFmpegExtractAudio",
-            "preferredcodec": codec,
-            "preferredquality": "128",
-        }],
     }
+
+    # Voice-chat playback can decode the original source directly through
+    # PyTgCalls/FFmpeg. Avoid an extra full-file transcode for /play.
+    if codec == "mp3":
+        base_options["postprocessors"] = [{
+            "key": "FFmpegExtractAudio",
+            "preferredcodec": "mp3",
+            "preferredquality": "128",
+        }]
 
     is_url = query.startswith(("https://", "http://"))
     if is_url:
