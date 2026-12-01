@@ -3,6 +3,8 @@ import asyncio
 from io import BytesIO
 import logging
 import os
+import socket
+import subprocess
 import random
 import re
 import time
@@ -63,6 +65,7 @@ logging.basicConfig(
     level=logging.INFO,
 )
 logger = logging.getLogger("pro-reply-bot")
+_POT_PROVIDER_PROCESS = None
 FLOOD_TRACKER = defaultdict(deque)
 GROUP_LAST_REPLY = defaultdict(float)
 SMART_CHAT_LAST_REPLY = defaultdict(float)
@@ -2209,15 +2212,60 @@ async def owner_security_callback(update, context):
 
 async def post_shutdown(app):
     """Stop optional music services and release PostgreSQL resources."""
+    global _POT_PROVIDER_PROCESS
     try:
         await stop_music()
     except Exception:
         logger.exception("Could not stop Music Assistant")
+    if _POT_PROVIDER_PROCESS and _POT_PROVIDER_PROCESS.poll() is None:
+        try:
+            _POT_PROVIDER_PROCESS.terminate()
+            _POT_PROVIDER_PROCESS.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            _POT_PROVIDER_PROCESS.kill()
+        except Exception:
+            logger.exception("Could not stop YouTube PO-token provider")
+        _POT_PROVIDER_PROCESS = None
     try:
         from database import close_pool
         close_pool()
     except Exception:
         logger.exception("Could not close PostgreSQL connection pool")
+
+
+async def _start_music_pot_provider():
+    """Start the local bgutil PO-token service before the music downloader."""
+    global _POT_PROVIDER_PROCESS
+    deno = Path("/opt/render/project/.deno/bin/deno")
+    modules = Path("/opt/render/project/bgutil-ytdlp-pot-provider/server/node_modules")
+    if not deno.exists() or not modules.exists():
+        logger.warning("YouTube PO-token provider files are missing; YouTube may fail")
+        return
+    try:
+        _POT_PROVIDER_PROCESS = subprocess.Popen(
+            [
+                str(deno), "run", "--allow-env", "--allow-net",
+                "--allow-ffi=.", "--allow-read=.", "../src/main.ts",
+                "--host", "127.0.0.1",
+            ],
+            cwd=str(modules),
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.STDOUT,
+        )
+        for _ in range(40):
+            if _POT_PROVIDER_PROCESS.poll() is not None:
+                logger.error("YouTube PO-token provider exited during startup")
+                _POT_PROVIDER_PROCESS = None
+                return
+            try:
+                with socket.create_connection(("127.0.0.1", 4416), timeout=0.3):
+                    logger.info("YouTube PO-token provider is ready on 127.0.0.1:4416")
+                    return
+            except OSError:
+                await asyncio.sleep(0.25)
+        logger.warning("YouTube PO-token provider did not become ready within 10 seconds")
+    except Exception:
+        logger.exception("Could not start YouTube PO-token provider")
 
 
 async def post_init(app):
@@ -2230,6 +2278,12 @@ async def post_init(app):
             first=15,
             name="expire_member_verification_challenges",
         )
+
+    # Start the local YouTube PO-token provider before yt-dlp is initialized.
+    if all(os.getenv(key, "").strip() for key in (
+        "MUSIC_API_ID", "MUSIC_API_HASH", "MUSIC_SESSION_STRING"
+    )):
+        await _start_music_pot_provider()
 
     # The separate user account joins group voice chats when credentials are configured.
     await start_music()
