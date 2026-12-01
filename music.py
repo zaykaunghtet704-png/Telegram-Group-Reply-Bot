@@ -213,7 +213,7 @@ async def play_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await _ensure_assistant_in_group(update, context)
     except Exception as exc:
         log.exception("Could not invite/resolve Music Assistant in group %s", chat.id)
-        await msg.reply_text(f"❌ Music Assistant ကို Group ထဲဝင်ခွင့်မပေးနိုင်ပါ။\\n{str(exc)[:220]}")
+        await msg.reply_text(f"❌ Music Assistant ကို Group ထဲဝင်ခွင့်မပေးနိုင်ပါ။\n{str(exc)[:220]}")
         return
     query = " ".join(context.args).strip()
     if not query:
