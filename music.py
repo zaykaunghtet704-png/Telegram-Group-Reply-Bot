@@ -154,7 +154,7 @@ async def _search_download(query, codec="opus"):
         info = None
         for player_client in profiles:
             options = dict(base_options)
-            options["js_runtimes"] = ["deno:/opt/render/project/.deno/bin/deno"]
+            options["js_runtimes"] = {"deno": {"path": "/opt/render/project/.deno/bin/deno"}}
             if player_client:
                 options["extractor_args"] = {
                     "youtube": {"player_client": [player_client]}
