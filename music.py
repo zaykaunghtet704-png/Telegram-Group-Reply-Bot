@@ -117,9 +117,10 @@ async def stop_music():
 
 
 async def _search_download(query, codec="opus"):
-    """Search YouTube and download one audio track; return metadata and path.
+    """Search multiple providers and download one audio track.
 
-    Opus is used for voice-chat streaming; MP3 is used for Telegram chat audio.
+    YouTube is tried first; SoundCloud is the fallback for search queries.
+    Direct URLs are passed to yt-dlp as-is so their own extractor is used.
     """
     import yt_dlp
 
@@ -130,13 +131,12 @@ async def _search_download(query, codec="opus"):
         "noplaylist": True,
         "quiet": True,
         "no_warnings": True,
-        "default_search": "ytsearch1",
         "max_filesize": (48 if codec == "mp3" else 80) * 1024 * 1024,
         "match_filter": yt_dlp.utils.match_filter_func("duration <= 1800"),
         "retries": 3,
         "extractor_retries": 3,
         "fragment_retries": 3,
-        "socket_timeout": 20,
+        "socket_timeout": 25,
         "postprocessors": [{
             "key": "FFmpegExtractAudio",
             "preferredcodec": codec,
@@ -144,70 +144,75 @@ async def _search_download(query, codec="opus"):
         }],
     }
 
+    is_url = query.startswith(("https://", "http://"))
+    if is_url:
+        sources = [("Direct link", query, (None,))]
+    else:
+        sources = [
+            ("YouTube", f"ytsearch1:{query}", (None, "default,-web_embedded", "mweb")),
+            ("SoundCloud", f"scsearch1:{query}", (None,)),
+        ]
+
     def work():
-        # Let the current yt-dlp release choose its maintained default clients.
-        # Render installs Deno and we explicitly enable it below so yt-dlp can
-        # solve YouTube's JavaScript challenges. Only use alternate client sets
-        # as fallbacks; do not pin android_vr/tv_samsung as the only clients.
-        profiles = (None, "default,-web_embedded", "mweb")
-        last_error = None
-        info = None
-        for player_client in profiles:
-            options = dict(base_options)
-            options["js_runtimes"] = {"deno": {"path": "/opt/render/project/.deno/bin/deno"}}
-            if player_client:
-                options["extractor_args"] = {
-                    "youtube": {"player_client": [player_client]}
-                }
-            ydl = None
-            try:
-                ydl = yt_dlp.YoutubeDL(options)
-                info = ydl.extract_info(query, download=True)
-                if info and "entries" in info:
-                    info = next((x for x in info["entries"] if x), None)
-                if info:
-                    break
-                raise ValueError("သီချင်းမတွေ့ပါ။")
-            except Exception as exc:
-                last_error = exc
-                # This download has its own temporary folder, so partial files
-                # can be safely removed before trying the next client profile.
-                for partial in Path(folder).glob("*"):
-                    if partial.is_file():
-                        try:
-                            partial.unlink()
-                        except OSError:
-                            pass
-                info = None
-            finally:
-                if ydl:
-                    ydl.close()
-        if not info:
-            raise RuntimeError(
-                f"YouTube download မအောင်မြင်ပါ: {last_error}"
-            )
-        # Derive the final audio filename from the original media filename.
-        source_path = Path(folder) / f"{info.get('id')}.{info.get('ext')}"
-        path = str(source_path.with_suffix(f".{codec}"))
-        if not os.path.exists(path):
-            candidates = list(Path(folder).glob("*"))
-            path = str(candidates[0]) if candidates else path
-        if not os.path.exists(path):
-            raise FileNotFoundError("Downloaded audio file is missing")
-        return {
-            "title": info.get("title") or "Unknown",
-            "url": info.get("webpage_url") or "",
-            "duration": int(info.get("duration") or 0),
-            "path": path,
-            "folder": folder,
-        }
+        failures = []
+        for source_name, source_query, profiles in sources:
+            for player_client in profiles:
+                options = dict(base_options)
+                if source_name == "YouTube":
+                    options["js_runtimes"] = {
+                        "deno": {"path": "/opt/render/project/.deno/bin/deno"}
+                    }
+                    if player_client:
+                        options["extractor_args"] = {
+                            "youtube": {"player_client": [player_client]}
+                        }
+
+                ydl = None
+                try:
+                    ydl = yt_dlp.YoutubeDL(options)
+                    info = ydl.extract_info(source_query, download=True)
+                    if info and "entries" in info:
+                        info = next((entry for entry in info["entries"] if entry), None)
+                    if not info:
+                        raise ValueError("သီချင်းမတွေ့ပါ။")
+
+                    files = [item for item in Path(folder).iterdir() if item.is_file()]
+                    preferred = [item for item in files if item.suffix.lower() == f".{codec}"]
+                    candidates = preferred or files
+                    if not candidates:
+                        raise FileNotFoundError("yt-dlp က ဖိုင်မထုတ်ပေးနိုင်ပါ။")
+
+                    audio_path = max(candidates, key=lambda item: item.stat().st_size)
+                    if audio_path.stat().st_size == 0:
+                        raise FileNotFoundError("ရရှိလာတဲ့ Audio ဖိုင်က ဗလာဖြစ်နေပါတယ်။")
+
+                    return {
+                        "title": info.get("title") or "Unknown",
+                        "url": info.get("webpage_url") or "",
+                        "duration": int(info.get("duration") or 0),
+                        "path": str(audio_path),
+                        "folder": folder,
+                        "source": source_name,
+                    }
+                except Exception as exc:
+                    failures.append(f"{source_name}: {str(exc)[:180]}")
+                    for partial in Path(folder).iterdir():
+                        if partial.is_file():
+                            try:
+                                partial.unlink()
+                            except OSError:
+                                pass
+                finally:
+                    if ydl:
+                        ydl.close()
+
+        raise RuntimeError("သီချင်းရင်းမြစ်အားလုံး မအောင်မြင်ပါ။ " + " | ".join(failures[-4:]))
 
     try:
         return await asyncio.to_thread(work)
     except Exception:
         shutil.rmtree(folder, ignore_errors=True)
         raise
-
 
 def _cleanup_track(track):
     if track and track.get("folder"):
