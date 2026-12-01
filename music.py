@@ -25,7 +25,6 @@ _calls = None
 _queues = defaultdict(deque)
 _current = {}
 _locks = defaultdict(asyncio.Lock)
-_temp_files = defaultdict(list)
 
 
 def music_ready():
@@ -330,7 +329,6 @@ async def _play_next(chat_id):
         track = await _search_stream(track["query"])
     await _calls.play(chat_id, _media_stream(track))
     _current[chat_id] = track
-    _temp_files[chat_id].append(track["folder"])
     return track
 
 
@@ -416,7 +414,6 @@ async def play_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
             else:
                 await _calls.play(chat.id, _media_stream(track))
                 _current[chat.id] = track
-                _temp_files[chat.id].append(track["folder"])
                 await status.edit_text(f"▶️ ဖွင့်နေပါပြီ\n🎵 {track['title']}")
     except Exception as exc:
         _cleanup_track(track)
