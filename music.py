@@ -131,6 +131,85 @@ def _fast_youtube_music_search(query):
     return f"ytsearch1:{query}"
 
 
+
+async def _search_stream(query):
+    """Resolve a playable remote audio URL for fast voice-chat playback."""
+    import yt_dlp
+
+    is_url = query.startswith(("https://", "http://"))
+    if is_url:
+        sources = [("Direct link", query)]
+    else:
+        target = await asyncio.to_thread(_fast_youtube_music_search, query)
+        sources = [("YouTube", target), ("SoundCloud", f"scsearch1:{query}")]
+
+    def work():
+        failures = []
+        for source_name, source_query in sources:
+            options = {
+                "format": "bestaudio/best",
+                "noplaylist": True,
+                "quiet": True,
+                "no_warnings": True,
+                "skip_download": True,
+                "retries": 1,
+                "extractor_retries": 1,
+                "fragment_retries": 1,
+                "socket_timeout": 10,
+            }
+            if source_name == "YouTube":
+                options["js_runtimes"] = {
+                    "deno": {"path": "/opt/render/project/.deno/bin/deno"}
+                }
+                options["extractor_args"] = {
+                    "youtubepot-bgutilhttp": {
+                        "base_url": os.getenv(
+                            "MUSIC_POT_PROVIDER_URL", "http://127.0.0.1:4416"
+                        )
+                    }
+                }
+
+            ydl = None
+            try:
+                ydl = yt_dlp.YoutubeDL(options)
+                info = ydl.extract_info(source_query, download=False)
+                if info and "entries" in info:
+                    info = next((entry for entry in info["entries"] if entry), None)
+                if not info:
+                    raise ValueError("သီချင်းမတွေ့ပါ။")
+                stream_url = info.get("url")
+                if not stream_url:
+                    raise ValueError("တိုက်ရိုက် Stream URL မရပါ။")
+                return {
+                    "title": info.get("title") or "Unknown",
+                    "url": info.get("webpage_url") or "",
+                    "duration": int(info.get("duration") or 0),
+                    "stream_url": stream_url,
+                    "http_headers": info.get("http_headers") or {},
+                    "source": source_name,
+                    "query": query,
+                }
+            except Exception as exc:
+                failures.append(f"{source_name}: {str(exc)[:150]}")
+                log.warning("Voice stream source %s failed: %s", source_name, str(exc)[:220])
+            finally:
+                if ydl:
+                    ydl.close()
+        raise RuntimeError("တိုက်ရိုက် Stream မရပါ။ " + " | ".join(failures))
+
+    return await asyncio.to_thread(work)
+
+
+def _media_stream(track):
+    from pytgcalls.types import MediaStream
+    if track.get("stream_url"):
+        return MediaStream(
+            track["stream_url"],
+            headers=track.get("http_headers") or {},
+        )
+    return MediaStream(track["path"])
+
+
 async def _search_download(query, codec="opus"):
     """Fast metadata search, one PO-token-backed YouTube attempt, then SoundCloud."""
     import yt_dlp
@@ -246,8 +325,10 @@ async def _play_next(chat_id):
         _current.pop(chat_id, None)
         return None
     track = queue.popleft()
-    from pytgcalls.types import MediaStream
-    await _calls.play(chat_id, MediaStream(track["path"]))
+    # Re-resolve queued remote URLs when their turn arrives; YouTube URLs expire.
+    if track.get("query") and not track.get("path"):
+        track = await _search_stream(track["query"])
+    await _calls.play(chat_id, _media_stream(track))
     _current[chat_id] = track
     _temp_files[chat_id].append(track["folder"])
     return track
@@ -323,7 +404,7 @@ async def play_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     status = await msg.reply_text("🔎 YouTube / SoundCloud မှာ သီချင်းရှာနေပါတယ်...")
     track = None
     try:
-        track = await _search_download(query)
+        track = await _search_stream(query)
         async with _locks[chat.id]:
             if chat.id in _current:
                 _queues[chat.id].append(track)
@@ -333,8 +414,7 @@ async def play_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
                     f"🎵 {track['title']}\n📌 နေရာ: {position}"
                 )
             else:
-                from pytgcalls.types import MediaStream
-                await _calls.play(chat.id, MediaStream(track["path"]))
+                await _calls.play(chat.id, _media_stream(track))
                 _current[chat.id] = track
                 _temp_files[chat.id].append(track["folder"])
                 await status.edit_text(f"▶️ ဖွင့်နေပါပြီ\n🎵 {track['title']}")
