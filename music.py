@@ -332,60 +332,72 @@ async def _search_download(query, codec="opus"):
     def work():
         failures = []
         for source_name, source_query in sources:
-            options = dict(base_options)
-            if source_name != "YouTube":
-                options.pop("js_runtimes", None)
-                options.pop("extractor_args", None)
+            # YouTube changes its player APIs frequently. Try clients that do
+            # not require a PO token first, then the normal provider-backed path.
+            clients = ["android_vr", "web_embedded", "default"] if source_name == "YouTube" else ["default"]
+            for player_client in clients:
+                options = dict(base_options)
+                if source_name == "YouTube":
+                    args = dict(options.get("extractor_args") or {})
+                    if player_client == "default":
+                        args.pop("youtube", None)
+                    else:
+                        args["youtube"] = {"player_client": [player_client]}
+                        args.pop("youtubepot-bgutilhttp", None)
+                    options["extractor_args"] = args
+                else:
+                    options.pop("js_runtimes", None)
+                    options.pop("extractor_args", None)
 
-            ydl = None
-            try:
-                ydl = yt_dlp.YoutubeDL(options)
-                info = ydl.extract_info(source_query, download=True)
-                if info and "entries" in info:
-                    info = next((entry for entry in info["entries"] if entry), None)
-                if not info:
-                    raise ValueError("သီချင်းမတွေ့ပါ။")
+                ydl = None
+                try:
+                    ydl = yt_dlp.YoutubeDL(options)
+                    info = ydl.extract_info(source_query, download=True)
+                    if info and "entries" in info:
+                        info = next((entry for entry in info["entries"] if entry), None)
+                    if not info:
+                        raise ValueError("သီချင်းမတွေ့ပါ။")
 
-                files = [item for item in Path(folder).iterdir() if item.is_file()]
-                preferred = [item for item in files if item.suffix.lower() == f".{codec}"]
-                candidates = preferred or files
-                if not candidates:
-                    raise FileNotFoundError("yt-dlp က Audio ဖိုင်မထုတ်ပေးနိုင်ပါ။")
+                    files = [item for item in Path(folder).iterdir() if item.is_file()]
+                    preferred = [item for item in files if item.suffix.lower() == f".{codec}"]
+                    candidates = preferred or files
+                    if not candidates:
+                        raise FileNotFoundError("yt-dlp က Audio ဖိုင်မထုတ်ပေးနိုင်ပါ။")
 
-                audio_path = max(candidates, key=lambda item: item.stat().st_size)
-                if audio_path.stat().st_size <= 0:
-                    raise FileNotFoundError("ရရှိလာတဲ့ Audio ဖိုင်က ဗလာဖြစ်နေပါတယ်။")
+                    audio_path = max(candidates, key=lambda item: item.stat().st_size)
+                    if audio_path.stat().st_size <= 0:
+                        raise FileNotFoundError("ရရှိလာတဲ့ Audio ဖိုင်က ဗလာဖြစ်နေပါတယ်။")
 
-                log.info("Music download succeeded via %s", source_name)
-                return {
-                    "title": info.get("title") or "Unknown",
-                    "url": info.get("webpage_url") or "",
-                    "duration": int(info.get("duration") or 0),
-                    "path": str(audio_path),
-                    "folder": folder,
-                    "source": source_name,
-                    "thumbnail": info.get("thumbnail") or next(
-                        (item.get("url") for item in sorted(
-                            info.get("thumbnails") or [],
-                            key=lambda item: (item.get("width") or 0) * (item.get("height") or 0),
-                            reverse=True,
-                        ) if item.get("url")),
-                        "",
-                    ),
-                    "artist": info.get("artist") or info.get("creator") or info.get("uploader") or "",
-                }
-            except Exception as exc:
-                failures.append(f"{source_name}: {str(exc)[:160]}")
-                log.warning("Music source %s failed: %s", source_name, str(exc)[:240])
-                for partial in Path(folder).iterdir():
-                    if partial.is_file():
-                        try:
-                            partial.unlink()
-                        except OSError:
-                            pass
-            finally:
-                if ydl:
-                    ydl.close()
+                    log.info("Music download succeeded via %s (%s)", source_name, player_client)
+                    return {
+                        "title": info.get("title") or "Unknown",
+                        "url": info.get("webpage_url") or "",
+                        "duration": int(info.get("duration") or 0),
+                        "path": str(audio_path),
+                        "folder": folder,
+                        "source": source_name,
+                        "thumbnail": info.get("thumbnail") or next(
+                            (item.get("url") for item in sorted(
+                                info.get("thumbnails") or [],
+                                key=lambda item: (item.get("width") or 0) * (item.get("height") or 0),
+                                reverse=True,
+                            ) if item.get("url")),
+                            "",
+                        ),
+                        "artist": info.get("artist") or info.get("creator") or info.get("uploader") or "",
+                    }
+                except Exception as exc:
+                    failures.append(f"{source_name}/{player_client}: {str(exc)[:160]}")
+                    log.warning("Music source %s (%s) failed: %s", source_name, player_client, str(exc)[:220])
+                    for partial in Path(folder).iterdir():
+                        if partial.is_file():
+                            try:
+                                partial.unlink()
+                            except OSError:
+                                pass
+                finally:
+                    if ydl:
+                        ydl.close()
 
         raise RuntimeError("သီချင်းရင်းမြစ် မအောင်မြင်ပါ။ " + " | ".join(failures))
 
