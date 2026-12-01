@@ -399,6 +399,15 @@ async def _search_download(query, codec="opus"):
                     if ydl:
                         ydl.close()
 
+        # Third provider: full-track JioSaavn fallback for text searches.
+        if not is_url:
+            try:
+                saavn_track = _jiosaavn_download(query, folder, codec=codec)
+                log.info("Music download succeeded via JioSaavn fallback")
+                return saavn_track
+            except Exception as exc:
+                failures.append(f"JioSaavn: {str(exc)[:160]}")
+                log.warning("JioSaavn fallback failed: %s", str(exc)[:220])
         raise RuntimeError("သီချင်းရင်းမြစ် မအောင်မြင်ပါ။ " + " | ".join(failures))
 
     try:
@@ -406,6 +415,110 @@ async def _search_download(query, codec="opus"):
     except Exception:
         shutil.rmtree(folder, ignore_errors=True)
         raise
+
+def _jiosaavn_download(query, folder, codec="opus"):
+    """Resolve and download a full track through the JioSaavn fallback API.
+
+    This is a text-query fallback only. It does not bypass DRM or accept
+    arbitrary URLs. The provider must return a direct media URL.
+    """
+    if query.startswith(("https://", "http://")):
+        raise RuntimeError("JioSaavn fallback သည် သီချင်းအမည်နဲ့ ရှာဖွေမှုကိုသာ ပံ့ပိုးပါတယ်။")
+
+    base = os.getenv(
+        "JIOSAAVN_API_BASE",
+        "https://elitejiosaavn-api.vercel.app",
+    ).rstrip("/")
+    headers = {
+        "User-Agent": "Mozilla/5.0 (compatible; MyAyeMusic/1.0)",
+        "Accept": "application/json",
+    }
+
+    def get_json(url):
+        request = urllib.request.Request(url, headers=headers)
+        with urllib.request.urlopen(request, timeout=15) as response:
+            return json.loads(response.read().decode("utf-8"))
+
+    search_url = base + "/api/search/songs?" + urllib.parse.urlencode({
+        "query": query,
+        "page": 0,
+        "limit": 1,
+    })
+    search_payload = get_json(search_url)
+    search_data = search_payload.get("data") or {}
+    results = search_data.get("results") or []
+    if not results:
+        raise RuntimeError("JioSaavn မှာ ဒီသီချင်းကို မတွေ့ပါ။")
+
+    song_id = results[0].get("id")
+    if not song_id:
+        raise RuntimeError("JioSaavn သီချင်း ID မရပါ။")
+
+    song_payload = get_json(f"{base}/api/songs/{urllib.parse.quote(str(song_id))}")
+    songs = song_payload.get("data") or []
+    if isinstance(songs, dict):
+        songs = [songs]
+    if not songs:
+        raise RuntimeError("JioSaavn သီချင်းအချက်အလက် မရပါ။")
+
+    song = songs[0]
+    download_urls = song.get("downloadUrl") or song.get("download_url") or []
+    if isinstance(download_urls, dict):
+        download_urls = [download_urls]
+    candidates = [
+        item for item in download_urls
+        if isinstance(item, dict) and str(item.get("url", "")).startswith("https://")
+    ]
+    if not candidates:
+        raise RuntimeError("JioSaavn က တရားဝင်အသုံးပြုနိုင်တဲ့ Audio URL မပေးပါ။")
+
+    def quality_score(item):
+        digits = "".join(ch for ch in str(item.get("quality", "")) if ch.isdigit())
+        return int(digits or 0)
+
+    selected = max(candidates, key=quality_score)
+    media_url = selected["url"]
+    ext = ".mp3" if codec == "mp3" else ".m4a"
+    audio_path = Path(folder) / f"jiosaavn_{song_id}{ext}"
+    request = urllib.request.Request(media_url, headers=headers)
+    with urllib.request.urlopen(request, timeout=30) as response, open(audio_path, "wb") as output:
+        total = 0
+        while True:
+            chunk = response.read(256 * 1024)
+            if not chunk:
+                break
+            total += len(chunk)
+            if total > (48 if codec == "mp3" else 150) * 1024 * 1024:
+                raise RuntimeError("သီချင်းဖိုင်က ခွင့်ပြုထားတဲ့ အရွယ်အစားထက် ကြီးနေပါတယ်။")
+            output.write(chunk)
+
+    if not audio_path.exists() or audio_path.stat().st_size == 0:
+        raise RuntimeError("JioSaavn Audio ဖိုင် ဒေါင်းလုဒ်မအောင်မြင်ပါ။")
+
+    artists = song.get("artists") or {}
+    primary = artists.get("primary") or artists.get("all") or []
+    artist = ""
+    if primary and isinstance(primary[0], dict):
+        artist = primary[0].get("name") or ""
+    images = song.get("image") or []
+    if isinstance(images, dict):
+        images = [images]
+    thumbnail = ""
+    if images:
+        best = max(images, key=lambda item: int("".join(ch for ch in str(item.get("quality", "")) if ch.isdigit()) or 0))
+        thumbnail = best.get("url") or ""
+
+    return {
+        "title": song.get("name") or song.get("title") or query,
+        "url": song.get("url") or "",
+        "duration": int(song.get("duration") or 0),
+        "path": str(audio_path),
+        "folder": folder,
+        "source": "JioSaavn",
+        "thumbnail": thumbnail,
+        "artist": artist,
+    }
+
 
 def _cleanup_track(track):
     if track and track.get("folder"):
