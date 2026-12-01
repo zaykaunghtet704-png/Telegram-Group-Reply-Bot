@@ -229,7 +229,7 @@ async def audio_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     except Exception as exc:
         log.exception("Chat audio send failed")
         await status.edit_text(
-            f"❌ Chat Audio ပို့မရပါ။ ခဏနေပြန်စမ်းပါ။\\n{str(exc)[:200]}"
+            f"❌ Chat Audio ပို့မရပါ။ ခဏနေပြန်စမ်းပါ။\n{str(exc)[:200]}"
         )
     finally:
         _cleanup_track(track)
