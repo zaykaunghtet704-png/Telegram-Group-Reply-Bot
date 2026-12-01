@@ -294,7 +294,7 @@ async def _search_download(query, codec="opus"):
         "noplaylist": True,
         "quiet": True,
         "no_warnings": True,
-        "max_filesize": (48 if codec == "mp3" else 80) * 1024 * 1024,
+        "max_filesize": (48 if codec == "mp3" else 150) * 1024 * 1024,
         "match_filter": yt_dlp.utils.match_filter_func("duration <= 1800"),
         # Do not spend minutes retrying three different YouTube clients.
         # The local bgutil provider handles the current PO-token challenge.
@@ -364,6 +364,15 @@ async def _search_download(query, codec="opus"):
                     "path": str(audio_path),
                     "folder": folder,
                     "source": source_name,
+                    "thumbnail": info.get("thumbnail") or next(
+                        (item.get("url") for item in sorted(
+                            info.get("thumbnails") or [],
+                            key=lambda item: (item.get("width") or 0) * (item.get("height") or 0),
+                            reverse=True,
+                        ) if item.get("url")),
+                        "",
+                    ),
+                    "artist": info.get("artist") or info.get("creator") or info.get("uploader") or "",
                 }
             except Exception as exc:
                 failures.append(f"{source_name}: {str(exc)[:160]}")
@@ -493,10 +502,13 @@ async def play_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not query:
         await msg.reply_text("အသုံးပြုပုံ: /play သီချင်းအမည်")
         return
-    status = await msg.reply_text("🔎 YouTube / SoundCloud မှာ သီချင်းရှာနေပါတယ်...")
+    status = await msg.reply_text("🔎 သီချင်းအပြည့်ကို YouTube / SoundCloud မှာ ရှာပြီး ပြင်ဆင်နေပါတယ်...")
     track = None
     try:
-        track = await _search_stream(query)
+        # Download the complete audio file before starting playback. Remote
+        # preview URLs (for example Deezer's 30-second preview) must not be
+        # used for /play because they end before the full song.
+        track = await _search_download(query, codec="opus")
         async with _locks[chat.id]:
             if chat.id in _current:
                 _queues[chat.id].append(track)
