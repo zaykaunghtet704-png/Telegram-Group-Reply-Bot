@@ -403,46 +403,36 @@ async def _play_next(chat_id):
 
 
 async def _ensure_assistant_in_group(update, context):
-    """Invite the user-session assistant when possible, then resolve its group peer.
+    """Verify that the separate music user account has joined this group.
 
-    The bot must be an administrator with the Invite Users permission.
+    Telegram Bot API cannot add an arbitrary user account to a group.
+    The assistant account must join through its own Telegram app invite link.
     """
     if not _client:
         raise RuntimeError("Music Assistant account is not connected.")
 
     chat = update.effective_chat
     assistant = await _client.get_me()
-
     try:
         member = await context.bot.get_chat_member(chat.id, assistant.id)
-        if member.status in ("member", "administrator", "creator"):
-            if not await _warm_peer_cache(chat.id):
-                raise RuntimeError(
-                    "Music Assistant က Group Member ဖြစ်ပေမယ့် Pyrogram Dialog ထဲမှာ မတွေ့ပါ။ "
-                    "Assistant account နဲ့ Group ထဲဝင်ပြီး စာတစ်ကြောင်းပို့ပါ။"
-                )
-            await _client.get_chat(chat.id)
-            return
-    except Exception:
-        # Continue to the invite attempt; Telegram will return the real reason
-        # if the bot lacks permission or the target account cannot be invited.
-        pass
+    except Exception as exc:
+        raise RuntimeError(
+            "Music Assistant ကို Group ထဲ ကိုယ်တိုင်ထည့်ပေးပါ။ "
+            "Group Settings → Add Members မှာ Assistant account ကိုရွေးပြီး Join လုပ်ပါ။ "
+            "ပြီးရင် Group ထဲ စာတစ်ကြောင်းပို့ပြီး /play ကို ပြန်စမ်းပါ။"
+        ) from exc
 
-    bot_identity = await context.bot.get_me()
-    bot_member = await context.bot.get_chat_member(chat.id, bot_identity.id)
-    if bot_member.status not in ("administrator", "creator"):
-        raise RuntimeError("မြအေး Bot ကို Group Admin ပေးပါ။")
-    if not getattr(bot_member, "can_invite_users", False):
-        raise RuntimeError("မြအေး Bot မှာ Invite Users ခွင့်ပြုချက် ဖွင့်ပေးပါ။")
+    if member.status not in ("member", "administrator", "creator"):
+        raise RuntimeError(
+            "Music Assistant account က Group ထဲ မဝင်ရသေးပါ။ "
+            "Group Settings → Add Members မှာ Assistant account ကို ကိုယ်တိုင်ထည့်ပါ။ "
+            "ဝင်ပြီး Group ထဲ စာတစ်ကြောင်းပို့ကာ /play ကို ပြန်စမ်းပါ။"
+        )
 
-    await context.bot.invite_chat_member(chat_id=chat.id, user_id=assistant.id)
-    # Allow the assistant session to receive the membership update before
-    # resolving the group's Pyrogram peer/access hash.
-    await asyncio.sleep(3)
     if not await _warm_peer_cache(chat.id):
         raise RuntimeError(
-            "Invite ပို့ပြီးပါပြီ၊ ဒါပေမယ့် Music Assistant ရဲ့ Telegram Dialog ထဲမှာ Group မပေါ်သေးပါ။ "
-            "Assistant account ကို Group ထဲဝင်ပြီး စာတစ်ကြောင်းပို့ပါ။"
+            "Assistant က Group ထဲရှိပေမယ့် Telegram Dialog cache ထဲ မပေါ်သေးပါ။ "
+            "Assistant account နဲ့ Group ထဲ စာတစ်ကြောင်းပို့ပြီး /play ကို ပြန်စမ်းပါ။"
         )
     await _client.get_chat(chat.id)
 
