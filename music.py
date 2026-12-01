@@ -124,7 +124,7 @@ async def _search_download(query, codec="opus"):
     import yt_dlp
 
     folder = tempfile.mkdtemp(prefix="myae_music_")
-    options = {
+    base_options = {
         "format": "bestaudio/best",
         "outtmpl": str(Path(folder) / "%(id)s.%(ext)s"),
         "noplaylist": True,
@@ -133,6 +133,10 @@ async def _search_download(query, codec="opus"):
         "default_search": "ytsearch1",
         "max_filesize": (48 if codec == "mp3" else 80) * 1024 * 1024,
         "match_filter": yt_dlp.utils.match_filter_func("duration <= 1800"),
+        "retries": 3,
+        "extractor_retries": 3,
+        "fragment_retries": 3,
+        "socket_timeout": 20,
         "postprocessors": [{
             "key": "FFmpegExtractAudio",
             "preferredcodec": codec,
@@ -141,26 +145,60 @@ async def _search_download(query, codec="opus"):
     }
 
     def work():
-        with yt_dlp.YoutubeDL(options) as ydl:
-            info = ydl.extract_info(query, download=True)
-            if "entries" in info:
-                info = next((x for x in info["entries"] if x), None)
-            if not info:
-                raise ValueError("သီချင်းမတွေ့ပါ။")
-            path = ydl.prepare_filename(info)
-            path = str(Path(path).with_suffix(f".{codec}"))
-            if not os.path.exists(path):
-                candidates = list(Path(folder).glob("*"))
-                path = str(candidates[0]) if candidates else path
-            if not os.path.exists(path):
-                raise FileNotFoundError("Downloaded audio file is missing")
-            return {
-                "title": info.get("title") or "Unknown",
-                "url": info.get("webpage_url") or "",
-                "duration": int(info.get("duration") or 0),
-                "path": path,
-                "folder": folder,
+        # Mirror the working approach used by maintained voice-chat players:
+        # download the YouTube audio first, then hand a local file to PyTgCalls.
+        # Try Android VR first (a commonly working YouTube player client), then
+        # fall back to YouTube's TV client if the first player response fails.
+        profiles = ("android_vr", "tv_samsung")
+        last_error = None
+        info = None
+        ydl = None
+        for player_client in profiles:
+            options = dict(base_options)
+            options["extractor_args"] = {
+                "youtube": {"player_client": [player_client]}
             }
+            try:
+                ydl = yt_dlp.YoutubeDL(options)
+                info = ydl.extract_info(query, download=True)
+                if info and "entries" in info:
+                    info = next((x for x in info["entries"] if x), None)
+                if info:
+                    break
+                raise ValueError("သီချင်းမတွေ့ပါ။")
+            except Exception as exc:
+                last_error = exc
+                # Remove any partial output before trying the next client.
+                for partial in Path(folder).glob("*"):
+                    if partial.is_file():
+                        try:
+                            partial.unlink()
+                        except OSError:
+                            pass
+                info = None
+            finally:
+                if ydl:
+                    ydl.close()
+                    ydl = None
+        if not info:
+            raise RuntimeError(
+                f"YouTube player clients နှစ်မျိုးလုံး မအောင်မြင်ပါ: {last_error}"
+            )
+        # Derive the final audio filename from the original media filename.
+        source_path = Path(folder) / f"{info.get('id')}.{info.get('ext')}"
+        path = str(source_path.with_suffix(f".{codec}"))
+        if not os.path.exists(path):
+            candidates = list(Path(folder).glob("*"))
+            path = str(candidates[0]) if candidates else path
+        if not os.path.exists(path):
+            raise FileNotFoundError("Downloaded audio file is missing")
+        return {
+            "title": info.get("title") or "Unknown",
+            "url": info.get("webpage_url") or "",
+            "duration": int(info.get("duration") or 0),
+            "path": path,
+            "folder": folder,
+        }
 
     try:
         return await asyncio.to_thread(work)
