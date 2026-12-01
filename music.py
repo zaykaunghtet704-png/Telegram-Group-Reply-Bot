@@ -253,8 +253,8 @@ async def _search_stream(query):
                     "http_headers": info.get("http_headers") or {},
                     "source": source_name,
                     "query": query,
-                    "thumbnail": info.get("thumbnail") or "",
-                    "artist": info.get("artist") or info.get("uploader") or "",
+                    "thumbnail": info.get("thumbnail") or next((item.get("url") for item in sorted(info.get("thumbnails") or [], key=lambda item: (item.get("width") or 0) * (item.get("height") or 0), reverse=True) if item.get("url")), ""),
+                    "artist": info.get("artist") or info.get("creator") or info.get("uploader") or "",
                 }
             except Exception as exc:
                 failures.append(f"{source_name}: {str(exc)[:150]}")
