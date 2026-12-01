@@ -8,6 +8,7 @@ import logging
 import os
 import shutil
 import tempfile
+import time
 from collections import defaultdict, deque
 from pathlib import Path
 
@@ -115,19 +116,46 @@ async def stop_music():
     _calls = None
 
 
+_ytmusic_search_cache = {}
+
+
 def _fast_youtube_music_search(query):
     """Resolve a song name to one exact YouTube video ID without downloading."""
+    key = " ".join(query.split()).casefold()
+    now = time.monotonic()
+    cached = _ytmusic_search_cache.get(key)
+    if cached and cached[1] > now:
+        return cached[0]
+
+    target = f"ytsearch1:{query}"
     try:
         from ytmusicapi import YTMusic
         results = YTMusic().search(query, filter="songs", limit=1)
         if results:
             video_id = results[0].get("videoId")
             if video_id:
+                target = f"https://www.youtube.com/watch?v={video_id}"
                 log.info("YouTube Music search resolved a track")
-                return f"https://www.youtube.com/watch?v={video_id}"
     except Exception:
-        log.exception("YouTube Music fast search failed; using yt-dlp search")
-    return f"ytsearch1:{query}"
+        log.warning("YouTube Music search failed; using yt-dlp search", exc_info=True)
+
+    # Cache both successful resolutions and short-lived fallback results.
+    _ytmusic_search_cache[key] = (target, now + (600 if not target.startswith("ytsearch1:") else 90))
+    if len(_ytmusic_search_cache) > 200:
+        oldest_key = next(iter(_ytmusic_search_cache))
+        _ytmusic_search_cache.pop(oldest_key, None)
+    return target
+
+
+async def _resolve_youtube_target(query):
+    try:
+        return await asyncio.wait_for(
+            asyncio.to_thread(_fast_youtube_music_search, query),
+            timeout=6,
+        )
+    except asyncio.TimeoutError:
+        log.warning("YouTube Music search exceeded 6 seconds; using yt-dlp search")
+        return f"ytsearch1:{query}"
 
 
 
@@ -140,7 +168,7 @@ async def _search_stream(query):
     if is_url:
         sources = [("YouTube" if is_youtube_url else "Direct link", query)]
     else:
-        target = await asyncio.to_thread(_fast_youtube_music_search, query)
+        target = await _resolve_youtube_target(query)
         sources = [("YouTube", target), ("SoundCloud", f"scsearch1:{query}")]
 
     def work():
