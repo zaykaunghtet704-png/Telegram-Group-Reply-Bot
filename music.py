@@ -281,7 +281,7 @@ async def _search_download(query, codec="opus"):
     if is_url:
         sources = [("YouTube" if is_youtube_url else "Direct link", query)]
     else:
-        youtube_target = await asyncio.to_thread(_fast_youtube_music_search, query)
+        youtube_target = await _resolve_youtube_target(query)
         sources = [("YouTube", youtube_target), ("SoundCloud", f"scsearch1:{query}")]
 
     def work():
