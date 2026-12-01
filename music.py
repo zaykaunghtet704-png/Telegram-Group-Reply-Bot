@@ -104,7 +104,7 @@ async def _search_download(query, codec="opus"):
         "quiet": True,
         "no_warnings": True,
         "default_search": "ytsearch1",
-        "max_filesize": 80 * 1024 * 1024,
+        "max_filesize": (48 if codec == "mp3" else 80) * 1024 * 1024,
         "match_filter": yt_dlp.utils.match_filter_func("duration <= 1800"),
         "postprocessors": [{
             "key": "FFmpegExtractAudio",
