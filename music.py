@@ -15,8 +15,8 @@ import urllib.request
 from collections import defaultdict, deque
 from pathlib import Path
 
-from telegram import Update
-from telegram.ext import CommandHandler, ContextTypes
+from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
+from telegram.ext import CallbackQueryHandler, CommandHandler, ContextTypes
 
 log = logging.getLogger(__name__)
 
@@ -28,6 +28,7 @@ _client = None
 _calls = None
 _queues = defaultdict(deque)
 _current = {}
+_volumes = defaultdict(lambda: 100)
 _locks = defaultdict(asyncio.Lock)
 
 
@@ -186,6 +187,8 @@ def _deezer_preview(query):
                 "http_headers": {"User-Agent": "Mozilla/5.0"},
                 "source": "Deezer Preview",
                 "query": query,
+                "thumbnail": (item.get("album") or {}).get("cover_big") or (item.get("album") or {}).get("cover") or "",
+                "artist": artist,
                 "preview_only": True,
             }
     except Exception as exc:
@@ -250,6 +253,8 @@ async def _search_stream(query):
                     "http_headers": info.get("http_headers") or {},
                     "source": source_name,
                     "query": query,
+                    "thumbnail": info.get("thumbnail") or "",
+                    "artist": info.get("artist") or info.get("uploader") or "",
                 }
             except Exception as exc:
                 failures.append(f"{source_name}: {str(exc)[:150]}")
@@ -503,11 +508,158 @@ async def play_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
             else:
                 await _calls.play(chat.id, _media_stream(track))
                 _current[chat.id] = track
-                await status.edit_text(f"▶️ ဖွင့်နေပါပြီ\n🎵 {track['title']}")
+                await _send_player_card(context.bot, chat.id, status, track, update.effective_user)
     except Exception as exc:
         _cleanup_track(track)
         log.exception("Music play failed")
         await status.edit_text(f"❌ သီချင်းဖွင့်မရပါ။ Voice Chat ဖွင့်ထားပြီး Assistant ကို Group ထဲထည့်ထားပါ။\n{str(exc)[:250]}")
+
+
+def _format_duration(seconds):
+    seconds = max(0, int(seconds or 0))
+    return f"{seconds // 60:02d}:{seconds % 60:02d}"
+
+
+def _player_caption(track, requester=None, paused=False):
+    title = str(track.get("title") or "Unknown Track")
+    artist = str(track.get("artist") or "မြအေး Music")
+    duration = _format_duration(track.get("duration"))
+    state = "⏸️ PAUSED" if paused else "🔊 NOW PLAYING"
+    who = getattr(requester, "mention_html", None)
+    requested = who() if callable(who) else "Group Member"
+    return (
+        "╭━━━ 💜 𝐌𝐘𝐀𝐘𝐄 𝐌𝐔𝐒𝐈𝐂 ━━━╮\n"
+        f"┃ {state}\n"
+        f"┃ 🎵 <b>{title[:120]}</b>\n"
+        f"┃ 🎤 {artist[:80]}\n"
+        f"┃ ⏱️ {duration}  •  🎚️ {_volumes_placeholder(track)}\n"
+        f"┃ 🌐 {track.get('source', 'Music')}\n"
+        f"┃ 👤 Requested by {requested}\n"
+        "╰━━━━━━━━━━━━━━━━━━━━╯\n"
+        "💗 <i>မြအေးနဲ့အတူ သီချင်းနားဆင်လိုက်ပါ</i>"
+    )
+
+
+def _volumes_placeholder(track):
+    return "Live"
+
+
+def _player_keyboard(paused=False):
+    first = [
+        InlineKeyboardButton("▶️ Resume" if paused else "⏸ Pause", callback_data="music:resume" if paused else "music:pause"),
+        InlineKeyboardButton("⏭ Skip", callback_data="music:skip"),
+    ]
+    second = [
+        InlineKeyboardButton("🔉 Vol −", callback_data="music:vol_down"),
+        InlineKeyboardButton("🔊 Vol +", callback_data="music:vol_up"),
+        InlineKeyboardButton("⏹ Stop", callback_data="music:stop"),
+    ]
+    third = [
+        InlineKeyboardButton("📜 Queue", callback_data="music:queue"),
+        InlineKeyboardButton("🎵 Current", callback_data="music:current"),
+    ]
+    return InlineKeyboardMarkup([first, second, third])
+
+
+async def _send_player_card(bot, chat_id, status_message, track, requester=None):
+    caption = _player_caption(track, requester)
+    keyboard = _player_keyboard()
+    thumbnail = track.get("thumbnail")
+    if thumbnail:
+        try:
+            await bot.send_photo(
+                chat_id=chat_id,
+                photo=thumbnail,
+                caption=caption,
+                parse_mode="HTML",
+                reply_markup=keyboard,
+            )
+            await status_message.delete()
+            return
+        except Exception:
+            log.warning("Could not send music cover; using text player card", exc_info=True)
+    await status_message.edit_text(
+        caption, parse_mode="HTML", reply_markup=keyboard, disable_web_page_preview=True
+    )
+
+
+async def music_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    query = update.callback_query
+    await query.answer()
+    action = query.data.split(":", 1)[1]
+    chat_id = query.message.chat_id
+    track = _current.get(chat_id)
+    if action == "queue":
+        waiting = list(_queues[chat_id])
+        lines = ["📜 <b>𝐌𝐔𝐒𝐈𝐂 𝐐𝐔𝐄𝐔𝐄</b>"]
+        if track:
+            lines.append(f"▶️ {track.get('title', 'Unknown')}")
+        lines.extend(f"{i}. {item.get('title', 'Unknown')}" for i, item in enumerate(waiting, 1))
+        if not waiting:
+            lines.append("Queue ထဲမှာ သီချင်းမရှိသေးပါ။")
+        await query.message.reply_text("\n".join(lines), parse_mode="HTML")
+        return
+    if action == "current":
+        if track:
+            await query.answer(f"🎵 {track.get('title', 'Unknown')}", show_alert=True)
+        else:
+            await query.answer("လက်ရှိသီချင်း မရှိပါ။", show_alert=True)
+        return
+    if not _calls:
+        await query.answer("Music Assistant မချိတ်ဆက်ရသေးပါ။", show_alert=True)
+        return
+    try:
+        if action == "pause":
+            await _calls.pause(chat_id)
+            await query.message.edit_caption(
+                caption=_player_caption(track, paused=True),
+                parse_mode="HTML", reply_markup=_player_keyboard(paused=True)
+            ) if query.message.photo else await query.message.edit_text(
+                _player_caption(track, paused=True), parse_mode="HTML",
+                reply_markup=_player_keyboard(paused=True)
+            )
+            await query.answer("⏸ သီချင်းခဏရပ်ပါပြီ")
+        elif action == "resume":
+            await _calls.resume(chat_id)
+            await query.message.edit_caption(
+                caption=_player_caption(track),
+                parse_mode="HTML", reply_markup=_player_keyboard()
+            ) if query.message.photo else await query.message.edit_text(
+                _player_caption(track), parse_mode="HTML", reply_markup=_player_keyboard()
+            )
+            await query.answer("▶️ ပြန်ဖွင့်နေပါပြီ")
+        elif action == "skip":
+            async with _locks[chat_id]:
+                await _calls.leave_call(chat_id)
+                old = _current.pop(chat_id, None)
+                _cleanup_track(old)
+                next_track = await _play_next(chat_id)
+            if next_track:
+                text = f"⏭️ နောက်သီချင်းဖွင့်နေပါပြီ\n🎵 {next_track['title']}"
+            else:
+                text = "⏭️ Queue ကုန်သွားပါပြီ။"
+            await query.message.reply_text(text)
+            await query.answer("Skip လုပ်ပြီးပါပြီ")
+        elif action == "stop":
+            await _calls.leave_call(chat_id)
+            old = _current.pop(chat_id, None)
+            _cleanup_track(old)
+            for queued in list(_queues[chat_id]):
+                _cleanup_track(queued)
+            _queues[chat_id].clear()
+            if query.message.photo:
+                await query.message.edit_caption("⏹️ <b>မြအေး Music ရပ်လိုက်ပါပြီ</b>", parse_mode="HTML", reply_markup=None)
+            else:
+                await query.message.edit_text("⏹️ <b>မြအေး Music ရပ်လိုက်ပါပြီ</b>", parse_mode="HTML", reply_markup=None)
+            await query.answer("Music stopped")
+        elif action in ("vol_up", "vol_down"):
+            delta = 10 if action == "vol_up" else -10
+            _volumes[chat_id] = max(1, min(200, _volumes[chat_id] + delta))
+            await _calls.change_volume_call(chat_id, _volumes[chat_id])
+            await query.answer(f"🔊 Volume { _volumes[chat_id] }%")
+    except Exception as exc:
+        log.exception("Music player button failed: %s", action)
+        await query.answer(f"လုပ်ဆောင်မရပါ: {str(exc)[:120]}", show_alert=True)
 
 
 async def audio_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -652,4 +804,5 @@ def music_handlers():
         CommandHandler("queue", queue_command),
         CommandHandler("song", song_command),
         CommandHandler("volume", volume_command),
+        CallbackQueryHandler(music_callback, pattern=r"^music:"),
     ]
