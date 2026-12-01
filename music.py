@@ -4,11 +4,14 @@ Requires a separate Telegram user session. Secrets are read only from environmen
 variables and must never be committed to the repository.
 """
 import asyncio
+import json
 import logging
 import os
 import shutil
 import tempfile
 import time
+import urllib.parse
+import urllib.request
 from collections import defaultdict, deque
 from pathlib import Path
 
@@ -158,6 +161,37 @@ async def _resolve_youtube_target(query):
         return f"ytsearch1:{query}"
 
 
+def _deezer_preview(query):
+    """Find a licensed 30-second Deezer preview as a last-resort stream source."""
+    try:
+        encoded = urllib.parse.urlencode({"q": query, "limit": 8})
+        request = urllib.request.Request(
+            f"https://api.deezer.com/search?{encoded}",
+            headers={"User-Agent": "Mozilla/5.0 MyAyeMusic/1.0"},
+        )
+        with urllib.request.urlopen(request, timeout=5) as response:
+            payload = json.loads(response.read().decode("utf-8"))
+        tracks = payload.get("data") or []
+        for item in tracks:
+            preview = item.get("preview")
+            if not preview:
+                continue
+            artist = (item.get("artist") or {}).get("name") or ""
+            title = item.get("title") or "Unknown"
+            return {
+                "title": f"{title} — {artist}".strip(" —"),
+                "url": item.get("link") or "",
+                "duration": 30,
+                "stream_url": preview,
+                "http_headers": {"User-Agent": "Mozilla/5.0"},
+                "source": "Deezer Preview",
+                "query": query,
+                "preview_only": True,
+            }
+    except Exception as exc:
+        log.warning("Deezer preview fallback failed: %s", str(exc)[:180])
+    return None
+
 
 async def _search_stream(query):
     """Resolve a playable remote audio URL for fast voice-chat playback."""
@@ -223,6 +257,12 @@ async def _search_stream(query):
             finally:
                 if ydl:
                     ydl.close()
+        # Deezer provides an official 30-second preview. Use it only after
+        # YouTube and SoundCloud have both failed; never bypass DRM restrictions.
+        preview = _deezer_preview(query) if not is_url else None
+        if preview:
+            log.info("Music stream fallback succeeded via Deezer 30-second preview")
+            return preview
         raise RuntimeError("တိုက်ရိုက် Stream မရပါ။ " + " | ".join(failures))
 
     return await asyncio.to_thread(work)
