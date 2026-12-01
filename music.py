@@ -32,6 +32,29 @@ def music_ready():
     return bool(_API_ID and _API_HASH and _SESSION)
 
 
+async def _warm_peer_cache(target_chat_id=None):
+    """Load Telegram dialog peer/access-hash data into this in-memory Pyrogram session.
+
+    A StringSession does not carry the account's full dialog peer cache. Since this
+    client uses in_memory=True, refresh dialogs on every process start before
+    PyTgCalls begins handling group updates.
+    """
+    if not _client:
+        return False
+    found_target = False
+    count = 0
+    async for dialog in _client.get_dialogs():
+        count += 1
+        if target_chat_id is not None and dialog.chat.id == int(target_chat_id):
+            found_target = True
+    log.info(
+        "Music peer cache warmed: %s dialogs%s",
+        count,
+        f", target_found={found_target}" if target_chat_id is not None else "",
+    )
+    return found_target if target_chat_id is not None else True
+
+
 async def start_music():
     """Start the assistant user account and its group-call client."""
     global _client, _calls
@@ -49,6 +72,10 @@ async def start_music():
             in_memory=True,
         )
         await _client.start()
+        # This client uses a fresh in-memory peer database after every deploy.
+        # Populate it from the assistant account's dialogs before call updates
+        # are processed, otherwise Pyrogram can raise "Peer id invalid".
+        await _warm_peer_cache()
         _calls = PyTgCalls(_client)
         from pytgcalls import filters as call_filters
         @_calls.on_update(call_filters.stream_end())
@@ -176,6 +203,11 @@ async def _ensure_assistant_in_group(update, context):
     try:
         member = await context.bot.get_chat_member(chat.id, assistant.id)
         if member.status in ("member", "administrator", "creator"):
+            if not await _warm_peer_cache(chat.id):
+                raise RuntimeError(
+                    "Music Assistant က Group Member ဖြစ်ပေမယ့် Pyrogram Dialog ထဲမှာ မတွေ့ပါ။ "
+                    "Assistant account နဲ့ Group ထဲဝင်ပြီး စာတစ်ကြောင်းပို့ပါ။"
+                )
             await _client.get_chat(chat.id)
             return
     except Exception:
@@ -193,7 +225,12 @@ async def _ensure_assistant_in_group(update, context):
     await context.bot.invite_chat_member(chat_id=chat.id, user_id=assistant.id)
     # Allow the assistant session to receive the membership update before
     # resolving the group's Pyrogram peer/access hash.
-    await asyncio.sleep(2)
+    await asyncio.sleep(3)
+    if not await _warm_peer_cache(chat.id):
+        raise RuntimeError(
+            "Invite ပို့ပြီးပါပြီ၊ ဒါပေမယ့် Music Assistant ရဲ့ Telegram Dialog ထဲမှာ Group မပေါ်သေးပါ။ "
+            "Assistant account ကို Group ထဲဝင်ပြီး စာတစ်ကြောင်းပို့ပါ။"
+        )
     await _client.get_chat(chat.id)
 
 
