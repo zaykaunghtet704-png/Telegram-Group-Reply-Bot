@@ -136,8 +136,9 @@ async def _search_stream(query):
     import yt_dlp
 
     is_url = query.startswith(("https://", "http://"))
+    is_youtube_url = "youtube.com" in query or "youtu.be" in query
     if is_url:
-        sources = [("Direct link", query)]
+        sources = [("YouTube" if is_youtube_url else "Direct link", query)]
     else:
         target = await asyncio.to_thread(_fast_youtube_music_search, query)
         sources = [("YouTube", target), ("SoundCloud", f"scsearch1:{query}")]
@@ -248,8 +249,9 @@ async def _search_download(query, codec="opus"):
         }]
 
     is_url = query.startswith(("https://", "http://"))
+    is_youtube_url = "youtube.com" in query or "youtu.be" in query
     if is_url:
-        sources = [("Direct link", query)]
+        sources = [("YouTube" if is_youtube_url else "Direct link", query)]
     else:
         youtube_target = await asyncio.to_thread(_fast_youtube_music_search, query)
         sources = [("YouTube", youtube_target), ("SoundCloud", f"scsearch1:{query}")]
