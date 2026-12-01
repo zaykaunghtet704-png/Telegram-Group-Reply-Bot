@@ -663,6 +663,10 @@ async def help_category_callback(update: Update, context: ContextTypes.DEFAULT_T
         return
     await query.answer()
     category = query.data.split(":", 1)[1]
+    if category == "home":
+        text, markup = build_help_menu()
+        await query.edit_message_text(text, reply_markup=markup)
+        return
     sections = {
         "auto": (
             "╭━━ 🤖 𝗔𝗨𝗧𝗢 𝗥𝗘𝗣𝗟𝗬 ━━╮\n"
@@ -852,10 +856,6 @@ async def help_category_callback(update: Update, context: ContextTypes.DEFAULT_T
         [InlineKeyboardButton("📚 Help Center သို့ပြန်ရန်", callback_data="help:home")],
         [InlineKeyboardButton("🏠 Main Menu", callback_data="start:menu")],
     ])
-    if category == "home":
-        text, markup = build_help_menu()
-        await query.edit_message_text(text, reply_markup=markup)
-        return
     await query.edit_message_text(body, reply_markup=keyboard)
 
 
