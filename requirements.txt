@@ -6,3 +6,5 @@ Pillow>=10.0,<13.0
 pyrofork==2.3.69
 py-tgcalls==2.2.11
 yt-dlp[default]>=2026.11.23
+bgutil-ytdlp-pot-provider==2.0.2
+ytmusicapi>=1.12,<2
