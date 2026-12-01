@@ -585,7 +585,6 @@ async def _send_player_card(bot, chat_id, status_message, track, requester=None)
 
 async def music_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
-    await query.answer()
     action = query.data.split(":", 1)[1]
     chat_id = query.message.chat_id
     track = _current.get(chat_id)
@@ -598,6 +597,7 @@ async def music_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         if not waiting:
             lines.append("Queue ထဲမှာ သီချင်းမရှိသေးပါ။")
         await query.message.reply_text("\n".join(lines), parse_mode="HTML")
+        await query.answer("Queue ပြထားပါတယ်")
         return
     if action == "current":
         if track:
