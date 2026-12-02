@@ -123,8 +123,13 @@ async def stop_music():
 _ytmusic_search_cache = {}
 
 
+def _has_myanmar_text(value):
+    """Return True when text contains Myanmar Unicode characters."""
+    return any("\u1000" <= char <= "\u109f" or "\uaa60" <= char <= "\uaa7f" for char in str(value or ""))
+
+
 def _fast_youtube_music_search(query):
-    """Resolve a song name to one exact YouTube video ID without downloading."""
+    """Resolve a track, prioritizing Myanmar-script results for Burmese queries."""
     key = " ".join(query.split()).casefold()
     now = time.monotonic()
     cached = _ytmusic_search_cache.get(key)
@@ -134,20 +139,47 @@ def _fast_youtube_music_search(query):
     target = f"ytsearch1:{query}"
     try:
         from ytmusicapi import YTMusic
-        results = YTMusic().search(query, filter="songs", limit=1)
-        if results:
-            video_id = results[0].get("videoId")
+        # Use Myanmar as the catalogue region. Burmese is not currently a
+        # supported ytmusicapi UI language, but search accepts Burmese text.
+        ytm = YTMusic(location="MM")
+        queries = [query]
+        if _has_myanmar_text(query):
+            queries.extend([f"{query} မြန်မာသီချင်း", f"{query} Myanmar song"])
+        for search_term in queries:
+            results = ytm.search(search_term, filter="songs", limit=5)
+            if not results:
+                continue
+            if _has_myanmar_text(query):
+                # Avoid silently returning an unrelated English result for a
+                # Burmese-script request. Prefer a Burmese title/artist match.
+                results.sort(
+                    key=lambda item: (
+                        _has_myanmar_text(item.get("title")),
+                        _has_myanmar_text(", ".join(item.get("artists") or [])),
+                    ),
+                    reverse=True,
+                )
+                best = next(
+                    (item for item in results
+                     if _has_myanmar_text(item.get("title"))
+                     or _has_myanmar_text(", ".join(item.get("artists") or []))),
+                    None,
+                )
+                if not best:
+                    continue
+            else:
+                best = results[0]
+            video_id = best.get("videoId")
             if video_id:
                 target = f"https://www.youtube.com/watch?v={video_id}"
-                log.info("YouTube Music search resolved a track")
+                log.info("YouTube Music search resolved a track for region MM")
+                break
     except Exception:
         log.warning("YouTube Music search failed; using yt-dlp search", exc_info=True)
 
-    # Cache both successful resolutions and short-lived fallback results.
     _ytmusic_search_cache[key] = (target, now + (600 if not target.startswith("ytsearch1:") else 90))
     if len(_ytmusic_search_cache) > 200:
-        oldest_key = next(iter(_ytmusic_search_cache))
-        _ytmusic_search_cache.pop(oldest_key, None)
+        _ytmusic_search_cache.pop(next(iter(_ytmusic_search_cache)), None)
     return target
 
 
@@ -468,7 +500,7 @@ async def _search_download(query, codec="opus"):
         failures = []
         # First try the Internet Archive's official, unauthenticated APIs.
         # Only Public Domain / CC0 / CC BY / CC BY-SA full audio files are used.
-        if not is_url:
+        if not is_url and not _has_myanmar_text(query):
             try:
                 archive_track = _internet_archive_download(query, folder, codec)
                 if archive_track:
