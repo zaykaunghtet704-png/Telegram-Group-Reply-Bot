@@ -139,9 +139,9 @@ def _fast_youtube_music_search(query):
     target = f"ytsearch1:{query}"
     try:
         from ytmusicapi import YTMusic
-        # Use Myanmar as the catalogue region. Burmese is not currently a
-        # supported ytmusicapi UI language, but search accepts Burmese text.
-        ytm = YTMusic(location="MM")
+        # Burmese is not a supported ytmusicapi UI language or catalogue
+        # region, but the search endpoint accepts Burmese-script queries.
+        ytm = YTMusic()
         queries = [query]
         if _has_myanmar_text(query):
             queries.extend([f"{query} မြန်မာသီချင်း", f"{query} Myanmar song"])
@@ -172,7 +172,7 @@ def _fast_youtube_music_search(query):
             video_id = best.get("videoId")
             if video_id:
                 target = f"https://www.youtube.com/watch?v={video_id}"
-                log.info("YouTube Music search resolved a track for region MM")
+                log.info("YouTube Music search resolved a track")
                 break
     except Exception:
         log.warning("YouTube Music search failed; using yt-dlp search", exc_info=True)
