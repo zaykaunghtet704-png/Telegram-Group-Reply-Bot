@@ -26,6 +26,7 @@ _SESSION = os.getenv("MUSIC_SESSION_STRING", "").strip()
 
 _client = None
 _calls = None
+_music_start_error = ""
 _queues = defaultdict(deque)
 _current = {}
 _volumes = defaultdict(lambda: 100)
@@ -61,8 +62,10 @@ async def _warm_peer_cache(target_chat_id=None):
 
 async def start_music():
     """Start the assistant user account and its group-call client."""
-    global _client, _calls
+    global _client, _calls, _music_start_error
+    _music_start_error = ""
     if not music_ready():
+        _music_start_error = "MUSIC_API_ID, MUSIC_API_HASH သို့မဟုတ် MUSIC_SESSION_STRING မပြည့်စုံပါ။"
         log.warning("Music disabled: MUSIC_API_ID / MUSIC_API_HASH / MUSIC_SESSION_STRING missing")
         return False
     try:
@@ -97,8 +100,14 @@ async def start_music():
         await _calls.start()
         log.info("Music Assistant connected")
         return True
-    except Exception:
+    except Exception as exc:
+        _music_start_error = f"{type(exc).__name__}: {str(exc)[:220]}"
         log.exception("Music Assistant failed to start")
+        try:
+            if _client:
+                await _client.stop()
+        except Exception:
+            log.exception("Could not clean up failed Music Assistant session")
         _client = None
         _calls = None
         return False
@@ -531,6 +540,9 @@ async def _search_download(query, codec="opus"):
                 # independently. This is important for SoundCloud: result 1
                 # may be DRM-protected while later results are playable.
                 search_options = dict(options)
+                # Keep the complete search result list so failed/DRM entries
+                # can be skipped one by one below.
+                search_options.pop("noplaylist", None)
                 search_options["skip_download"] = True
                 search_ydl = yt_dlp.YoutubeDL(search_options)
                 search_info = search_ydl.extract_info(source_query, download=False)
@@ -732,9 +744,10 @@ async def play_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await msg.reply_text("🎵 ဒီ Command ကို Group ထဲမှာ အသုံးပြုပါ။")
         return
     if not _calls:
+        detail = _music_start_error or "Music Assistant စတင်ချိတ်ဆက်မှု မအောင်မြင်ပါ။ Render Logs ကို စစ်ဆေးပါ။"
         await msg.reply_text(
-            "🎧 Music Assistant မချိတ်ဆက်ရသေးပါ။\n"
-            "Owner က Render မှာ MUSIC_API_ID, MUSIC_API_HASH, MUSIC_SESSION_STRING ထည့်ပေးပါ။"
+            "🎧 Music Assistant မချိတ်ဆက်နိုင်သေးပါ။\n"
+            f"အသေးစိတ်: {detail}"
         )
         return
     try:
