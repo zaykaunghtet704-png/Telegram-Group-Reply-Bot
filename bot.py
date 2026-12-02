@@ -2447,7 +2447,6 @@ async def post_init(app):
         ("adventure", "Explore a solo RPG dungeon"),
         ("rpgtop", "Show the RPG XP leaderboard"),
         ("game", "Admin: enable or disable group games"),
-        ("panel", "Admin dashboard"),
         ("addreply", "Add keyword reply"),
         ("editreply", "Edit a saved reply"),
         ("delreply", "Delete a saved reply"),
