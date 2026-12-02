@@ -12,6 +12,22 @@ from telegram.error import TelegramError
 from database import connect
 
 
+def _default_group_permissions(chat):
+    """Return group send permissions, treating absent defaults as unrestricted."""
+    return chat.permissions or ChatPermissions(
+        can_send_messages=True,
+        can_send_audios=True,
+        can_send_documents=True,
+        can_send_photos=True,
+        can_send_videos=True,
+        can_send_video_notes=True,
+        can_send_voice_notes=True,
+        can_send_polls=True,
+        can_send_other_messages=True,
+        can_add_web_page_previews=True,
+    )
+
+
 def init_member_verification():
     with connect() as conn:
         conn.execute("""CREATE TABLE IF NOT EXISTS member_verification_settings (
@@ -67,13 +83,47 @@ async def verification_command(update, context):
         )
         return
     if len(args) == 1 and args[0] in ("on", "off"):
+        enabled = args[0] == "on"
         with connect() as conn:
             conn.execute(
                 "INSERT INTO member_verification_settings(chat_id,enabled) VALUES(?,?) "
                 "ON CONFLICT(chat_id) DO UPDATE SET enabled=excluded.enabled",
-                (chat_id, int(args[0] == "on")),
+                (chat_id, int(enabled)),
             )
-        await update.effective_message.reply_text("🧩 Member Verification " + ("ဖွင့်ပြီးပါပြီ။" if args[0] == "on" else "ပိတ်ပြီးပါပြီ။"))
+        restored = 0
+        pending = 0
+        if not enabled:
+            try:
+                chat = await context.bot.get_chat(chat_id)
+                permissions = _default_group_permissions(chat)
+                with connect() as conn:
+                        rows = conn.execute(
+                            """SELECT user_id FROM member_verification_challenges
+                            WHERE chat_id=? AND status IN ('pending','review','expired')""",
+                            (chat_id,),
+                        ).fetchall()
+                for row in rows:
+                    target_id = int(row["user_id"])
+                    try:
+                        member = await context.bot.get_chat_member(chat_id, target_id)
+                        if member.status not in ("left", "kicked"):
+                            await context.bot.restrict_chat_member(chat_id, target_id, permissions=permissions)
+                            restored += 1
+                        with connect() as conn:
+                            conn.execute(
+                                "UPDATE member_verification_challenges SET status='disabled' WHERE chat_id=? AND user_id=? AND status IN ('pending','review','expired')",
+                                (chat_id, target_id),
+                            )
+                    except TelegramError:
+                        pending += 1
+            except TelegramError:
+                pending = 1
+        message = "🧩 Member Verification " + ("ဖွင့်ပြီးပါပြီ။" if enabled else "ပိတ်ပြီးပါပြီ။")
+        if not enabled and restored:
+            message += f"\n🔓 Pending Member {restored} ဦး၏ ပို့ခွင့် ပြန်ဖွင့်ပေးပြီးပါပြီ။"
+        if not enabled and pending:
+            message += f"\n⚠️ Member {pending} ဦး၏ Permission ကို ပြန်ဖွင့်မရပါ။ /verifypending မှာ စစ်ဆေးပါ။"
+        await update.effective_message.reply_text(message)
         return
     await update.effective_message.reply_text("အသုံးပြုပုံ: /verify on|off သို့မဟုတ် /verify status")
 
@@ -110,11 +160,7 @@ async def verify_new_member(bot, chat, user):
         member = await bot.get_chat_member(chat.id, user.id)
         if member.status in ("administrator", "creator", "restricted"):
             return
-        # Use the group's configured default permissions; never invent wider permissions.
-        permissions = chat.permissions
-        if permissions is None:
-            await bot.send_message(chat.id, "⚠️ Member Verification မစတင်နိုင်ပါ။ Group default permissions ကို မရရှိပါ။")
-            return
+        # Restrict only sending rights for the CAPTCHA; group defaults are restored on success.
         await bot.restrict_chat_member(chat.id, user.id, permissions=ChatPermissions(
             can_send_messages=False,
             can_send_audios=False,
@@ -168,7 +214,7 @@ async def verify_new_member(bot, chat, user):
 
 
 async def expire_verification_challenges(context):
-    """Mark timed-out challenges expired and notify each affected group once."""
+    """Expire timed-out challenges and notify each affected group once."""
     now = time.time()
     with connect() as conn:
         rows = conn.execute(
@@ -181,10 +227,10 @@ async def expire_verification_challenges(context):
     if not rows:
         return
     by_chat = {}
+    from security_audit import log_security_event
     for row in rows:
         chat_id = int(row["chat_id"])
         by_chat[chat_id] = by_chat.get(chat_id, 0) + 1
-        from security_audit import log_security_event
         log_security_event(chat_id, "verification_expired", "Verification timeout", 0, int(row["user_id"]))
     for chat_id, count in by_chat.items():
         try:
@@ -211,46 +257,58 @@ async def verification_callback(update, context):
     if user.id != target_id:
         await query.answer("ဒီ Verify ခလုတ်က အခြား Member အတွက်ပါ။", show_alert=True)
         return
+    invalid_challenge = False
+    expired_challenge = False
+    wrong_attempts = None
+    review_required = False
     with connect() as conn:
         row = conn.execute(
             "SELECT * FROM member_verification_challenges WHERE chat_id=? AND user_id=?",
             (chat_id, target_id),
         ).fetchone()
         if not row or row["token"] != token or row["status"] != "pending":
-            await query.answer("ဒီ Verification ကို အသုံးပြု၍မရတော့ပါ။", show_alert=True)
-            return
-        if time.time() > float(row["expires_at"]):
+            invalid_challenge = True
+        elif time.time() > float(row["expires_at"]):
             conn.execute(
                 "UPDATE member_verification_challenges SET status='expired' WHERE chat_id=? AND user_id=?",
                 (chat_id, target_id),
             )
-            from security_audit import log_security_event
-            log_security_event(chat_id, "verification_expired", "Verification timeout", 0, target_id)
-            await query.answer("အချိန်ကုန်သွားပါပြီ။ Admin ကို ဆက်သွယ်ပါ။", show_alert=True)
-            return
-        if choice != int(row["answer"]):
-            attempts = int(row["attempts"]) + 1
-            status = "review" if attempts >= 5 else "pending"
+            expired_challenge = True
+        elif choice != int(row["answer"]):
+            wrong_attempts = int(row["attempts"]) + 1
+            review_required = wrong_attempts >= 5
+            status = "review" if review_required else "pending"
             conn.execute(
                 "UPDATE member_verification_challenges SET attempts=?, status=? WHERE chat_id=? AND user_id=? AND token=?",
-                (attempts, status, chat_id, target_id, token),
+                (wrong_attempts, status, chat_id, target_id, token),
             )
-            if status == "review":
-                from security_audit import log_security_event
-                log_security_event(chat_id, "verification_review_required", "Five incorrect CAPTCHA attempts", 0, target_id)
-                await query.answer("အဖြေ ၅ ကြိမ်မှားနေပါတယ်။ Admin စစ်ဆေးရန်လိုပါသည်။", show_alert=True)
-                try:
-                    await query.edit_message_text("⚠️ Verification မအောင်မြင်ပါ။ Admin ကို ဆက်သွယ်ပါ။")
-                except TelegramError:
-                    pass
-            else:
-                await query.answer(f"အဖြေမမှန်ပါ။ ထပ်ကြိုးစားပါ ({attempts}/5)", show_alert=True)
-            return
+
+    # Do not hold a pooled PostgreSQL connection while writing the audit log
+    # or calling Telegram; concurrent verification callbacks must not exhaust
+    # the pool by nesting a second connection inside the first transaction.
+    if invalid_challenge:
+        await query.answer("ဒီ Verification ကို အသုံးပြု၍မရတော့ပါ။", show_alert=True)
+        return
+    if expired_challenge:
+        from security_audit import log_security_event
+        log_security_event(chat_id, "verification_expired", "Verification timeout", 0, target_id)
+        await query.answer("အချိန်ကုန်သွားပါပြီ။ Admin ကို ဆက်သွယ်ပါ။", show_alert=True)
+        return
+    if wrong_attempts is not None:
+        if review_required:
+            from security_audit import log_security_event
+            log_security_event(chat_id, "verification_review_required", "Five incorrect CAPTCHA attempts", 0, target_id)
+            await query.answer("အဖြေ ၅ ကြိမ်မှားနေပါတယ်။ Admin စစ်ဆေးရန်လိုပါသည်။", show_alert=True)
+            try:
+                await query.edit_message_text("⚠️ Verification မအောင်မြင်ပါ။ Admin ကို ဆက်သွယ်ပါ။")
+            except TelegramError:
+                pass
+        else:
+            await query.answer(f"အဖြေမမှန်ပါ။ ထပ်ကြိုးစားပါ ({wrong_attempts}/5)", show_alert=True)
+        return
     try:
         chat = await context.bot.get_chat(chat_id)
-        permissions = chat.permissions
-        if permissions is None:
-            raise RuntimeError("Group default permissions unavailable")
+        permissions = _default_group_permissions(chat)
         await context.bot.restrict_chat_member(chat_id, target_id, permissions=permissions)
         with connect() as conn:
             conn.execute(

@@ -3,6 +3,8 @@ import asyncio
 from io import BytesIO
 import logging
 import os
+import socket
+import subprocess
 import random
 import re
 import time
@@ -10,14 +12,20 @@ from collections import defaultdict, deque
 from pathlib import Path
 from database import connect as db, DB_PATH, migrate_sqlite_once, export_database_json
 
-from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup, WebAppInfo
+from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup, WebAppInfo, ChatPermissions
 from telegram.error import TelegramError, RetryAfter, Forbidden
 from telegram.ext import (
     Application, CommandHandler, MessageHandler, CallbackQueryHandler,
     ContextTypes, ChatMemberHandler, filters, ApplicationHandlerStop, TypeHandler,
 )
-from security import init_security_db, get_security, set_security, moderate_message, monitor_member_change, owner_raid_decision, add_blocked_word, list_blocked_words, delete_blocked_word, add_allowed_domain, list_allowed_domains, delete_allowed_domain
+from security import init_security_db, get_security, set_security, moderate_message, monitor_member_change, owner_raid_decision, add_blocked_word, list_blocked_words, delete_blocked_word, add_allowed_domain, list_allowed_domains, delete_allowed_domain, init_forward_lock_db, forward_lock_command, enforce_forward_lock, init_service_message_db, service_message_command, enforce_service_message_cleanup
 from moderation import init_moderation_db, get_settings as get_moderation_settings, set_setting as set_moderation_setting, moderate_content, manual_warn, show_warnings, reset_warnings
+from moderation_actions import init_action_db, moderation_action_callback
+from advanced_security import (init_advanced_security, media_lock_command, media_locks_command, enforce_media_lock, track_join_raid, raid_guard_command)
+from member_verification import (init_member_verification, verification_command, verification_timeout_command, verify_new_member, verification_callback, expire_verification_challenges)
+from security_audit import (init_security_audit, security_logs_command, security_health_command, verification_pending_command, verification_admin_callback)
+from report_abuse import init_report_abuse, report_risk_command
+from protection_suite import (init_protection_suite, protection_command, member_access_command, content_lock_command, enforce_content_locks, enforce_protection, enforce_edit_guard, emergency_command)
 from group_features import init_group_features, set_rules_command, rules_command, lock_command, unlock_command
 from owner_control import (init_owner_control, owner_command, owner_callback,
                            get_user_restrictions, owner_ban_command, owner_unban_command)
@@ -57,6 +65,7 @@ logging.basicConfig(
     level=logging.INFO,
 )
 logger = logging.getLogger("pro-reply-bot")
+_POT_PROVIDER_PROCESS = None
 FLOOD_TRACKER = defaultdict(deque)
 GROUP_LAST_REPLY = defaultdict(float)
 SMART_CHAT_LAST_REPLY = defaultdict(float)
@@ -280,14 +289,62 @@ async def send_reply(message, row):
         await message.reply_document(file_id, **kwargs)
 
 
-def start_keyboard():
+def start_keyboard(bot_username=""):
+    add_url = f"https://t.me/{bot_username}?startgroup=true" if bot_username else "https://t.me/myaayech"
     return InlineKeyboardMarkup([
         [
-            InlineKeyboardButton("👑 Owner", url="https://t.me/Alcohol_1752"),
+            InlineKeyboardButton("📋 Main Menu", callback_data="start:menu"),
+            InlineKeyboardButton("📖 Help", callback_data="start:help"),
+        ],
+        [
+            InlineKeyboardButton("➕ Add to Group", url=add_url),
             InlineKeyboardButton("📢 Channel", url="https://t.me/myaayech"),
         ],
-        [InlineKeyboardButton("📖 Bot Help", callback_data="start:help")],
+        [InlineKeyboardButton("👑 Contact Owner", url="https://t.me/Alcohol_1752")],
     ])
+
+
+def start_welcome_text(user):
+    name = (user.first_name or "မိတ်ဆွေ") if user else "မိတ်ဆွေ"
+    return (
+        f"💗 မင်္ဂလာပါ {name} ရေ — မြအေးမှ ကြိုဆိုပါတယ်။\n"
+        "╭━━━━━━━━━━━━━━━━━━━━╮\n"
+        "       ✨ 𝗠𝗬𝗔𝗬𝗘 • 𝗣𝗥𝗢 𝗕𝗢𝗧 ✨\n"
+        "╰━━━━━━━━━━━━━━━━━━━━╯\n\n"
+        "🤖 Smart Auto Reply • Chat Learning\n"
+        "🛡️ Group Security • Anti-Spam • Admin Tools\n"
+        "👥 Welcome • Member Tools • Reports\n"
+        "🎮 Group Games • 🪙 Coins • 🎵 Music\n"
+        "💗 Relationship & Waifu Features\n\n"
+        "မြအေးကို Group ထဲခေါ်ပြီး စတင်အသုံးပြုနိုင်ပါပြီ။\n"
+        "အောက်က Main Menu မှာ လုပ်ဆောင်ချက်တွေကို ရွေးချယ်ပါ။"
+    )
+
+
+async def get_start_image_file_id(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    user = update.effective_user
+    message = update.effective_message
+    if not user or user.id != OWNER_ID:
+        await message.reply_text("ဒီ command ကို Bot Owner သာ အသုံးပြုနိုင်ပါတယ်။")
+        return
+    target = message.reply_to_message if message else None
+    if not target:
+        await message.reply_text("Banner ပုံကို အရင်ပို့ပါ။ ပြီးရင် အဲဒီပုံကို Reply လုပ်ပြီး /getfileid ပို့ပါ။")
+        return
+    if target.photo:
+        file_id = target.photo[-1].file_id
+    elif target.document and (target.document.mime_type or "").startswith("image/"):
+        file_id = target.document.file_id
+    else:
+        await message.reply_text("ဓာတ်ပုံ (Photo) ကို Reply လုပ်ပြီး /getfileid ပို့ပါ။")
+        return
+    await message.reply_text(
+        "✅ Banner Photo File ID ရပါပြီ။\n\n"
+        "Render → Environment ထဲမှာ ဒီ Variable ကို ထည့်ပါ။\n"
+        "Key: START_IMAGE_FILE_ID\n"
+        f"Value: {file_id}\n\n"
+        "Save ပြီး Deploy လုပ်ပါ။"
+    )
 
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -311,37 +368,112 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
         if group_id and not GAME_WEBAPP_URL:
             await update.effective_message.reply_text("3D Game Service URL မသတ်မှတ်ရသေးပါ။ Render Blueprint ကို Sync လုပ်ပါ။")
             return
-    await update.effective_message.reply_text(
-        "💗 𝗠𝗬𝗔𝗬𝗘 • မြအေး 💗\n"
-        "╭━━━━━━━━━━━━━━━━━━━━╮\n"
-        "       ✨ 𝗬𝗢𝗨𝗥 𝗚𝗥𝗢𝗨𝗣 𝗙𝗥𝗜𝗘𝗡𝗗 ✨\n"
-        "╰━━━━━━━━━━━━━━━━━━━━╯\n\n"
-        "💬 မြအေးနဲ့ စကားပြောလို့ရတယ်နော်။\n"
-        "🎮 Coin စု၊ Level တက်ပြီး ဂိမ်းတွေလည်း ဆော့လို့ရတယ်။\n"
-        "🎰 Spin • 🎣 Fish • ⚔️ Hunt • 💣 Mines • 🧠 Quiz • 🥊 Duel\n"
-        "🛡️ Auto Reply • Security • Admin Tools လည်း ပါတယ်။\n\n"
-        "မြအေးကို Group ထဲမှာ ခေါ်လိုက်ပါနော် 💗\n"
-        "ဂိမ်းစာရင်းကြည့်ရန် /games ကိုနှိပ်ပါ။",
-        reply_markup=start_keyboard(),
-    )
+
+    text = start_welcome_text(user)
+    keyboard = start_keyboard(getattr(context.bot, "username", ""))
+    # Set START_IMAGE_FILE_ID in Render to show a custom welcome banner.
+    # If it is unset, the bot sends the same polished welcome as a text message.
+    welcome_image = os.getenv("START_IMAGE_FILE_ID", "").strip()
+    if welcome_image:
+        await update.effective_message.reply_photo(
+            photo=welcome_image,
+            caption=text,
+            reply_markup=keyboard,
+        )
+    else:
+        await update.effective_message.reply_text(text, reply_markup=keyboard)
 
 
 async def start_menu_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
     await query.answer()
+
+    home_text = start_welcome_text(query.from_user)
+    menu_text = (
+        "📋 𝗠𝗬𝗔𝗬𝗘 — MAIN MENU\n\n"
+        "အောက်ပါကဏ္ဍတစ်ခုကို ရွေးချယ်ပါ။\n\n"
+        "🤖 Auto Reply — စကားဝိုင်းမှ သင်ယူပြီး Reply ပြန်ပေးခြင်း\n"
+        "🛡️ Group Protection — Spam, Link, Raid နှင့် Admin Tools\n"
+        "👥 Member Tools — Welcome, AFK, Profile နှင့် Reports\n"
+        "🎮 Games & Coins — Group Game နှင့် Coin စနစ်\n"
+        "🎵 Extras — Music, Relationship နှင့် Waifu"
+    )
+    menu_keyboard = InlineKeyboardMarkup([
+        [InlineKeyboardButton("🤖 Auto Reply", callback_data="start:autoreply"),
+         InlineKeyboardButton("🛡️ Security", callback_data="start:security")],
+        [InlineKeyboardButton("👥 Member Tools", callback_data="start:members"),
+         InlineKeyboardButton("🎮 Games & Coins", callback_data="start:games")],
+        [InlineKeyboardButton("🎵 Music & Extras", callback_data="start:extras")],
+        [InlineKeyboardButton("📖 Full Help", callback_data="start:help")],
+        [InlineKeyboardButton("⬅️ Back to Welcome", callback_data="start:home")],
+    ])
+
+    async def edit_screen(text, markup):
+        message = query.message
+        if message and message.photo:
+            if len(text) <= 1024:
+                await query.edit_message_caption(caption=text, reply_markup=markup)
+            else:
+                await query.edit_message_caption(
+                    caption="📖 အသေးစိတ်လမ်းညွှန်ကို အောက်ကစာထဲမှာ ဖတ်နိုင်ပါတယ်။",
+                    reply_markup=markup,
+                )
+                await message.reply_text(text, reply_markup=markup)
+            return
+        await query.edit_message_text(text=text, reply_markup=markup)
+
     if query.data == "start:home":
-        await query.edit_message_text(
-            "💗 𝗠𝗬𝗔𝗬𝗘 • မြအေး 💗\n"
-            "╭━━━━━━━━━━━━━━━━━━━━╮\n"
-            "       ✨ 𝗬𝗢𝗨𝗥 𝗚𝗥𝗢𝗨𝗣 𝗙𝗥𝗜𝗘𝗡𝗗 ✨\n"
-            "╰━━━━━━━━━━━━━━━━━━━━╯\n\n"
-            "💬 မြအေးနဲ့ စကားပြောလို့ရတယ်နော်။\n"
-            "🎮 Coin စု၊ Level တက်ပြီး ဂိမ်းတွေလည်း ဆော့လို့ရတယ်။\n"
-            "🎰 Spin • 🎣 Fish • ⚔️ Hunt • 💣 Mines • 🧠 Quiz • 🥊 Duel\n"
-            "🛡️ Auto Reply • Security • Admin Tools လည်း ပါတယ်။\n\n"
-            "မြအေးကို Group ထဲမှာ ခေါ်လိုက်ပါနော် 💗\n"
-            "ဂိမ်းစာရင်းကြည့်ရန် /games ကိုနှိပ်ပါ။",
-            reply_markup=start_keyboard(),
+        await edit_screen(home_text, start_keyboard(getattr(context.bot, "username", "")))
+        return
+    if query.data == "start:menu":
+        await edit_screen(menu_text, menu_keyboard)
+        return
+
+    sections = {
+        "start:autoreply": (
+            "🤖 SMART AUTO REPLY\n\n"
+            "• Keyword နဲ့ စာသား၊ ဓာတ်ပုံ၊ GIF၊ Video Reply ထည့်နိုင်ပါတယ်။\n"
+            "• Exact / Contains / Startswith စနစ်များ ပါဝင်ပါတယ်။\n"
+            "• Group စကားဝိုင်းမှ သင်ယူပြီး Reply ပြန်နိုင်ပါတယ်။\n"
+            "• /addreply, /listreplies, /autoreply ဖြင့် စီမံပါ။"
+        ),
+        "start:security": (
+            "🛡️ GROUP SECURITY\n\n"
+            "• Anti-Spam, Anti-Link, Flood နှင့် Scam စစ်ဆေးမှု\n"
+            "• Warn, Mute, Tempban နှင့် Ban Tools\n"
+            "• CAPTCHA Verification, Anti-Raid နှင့် Forward Lock\n"
+            "• /protection, /verify, /securityhealth ဖြင့် စီမံပါ။"
+        ),
+        "start:members": (
+            "👥 MEMBER TOOLS\n\n"
+            "• Welcome / Goodbye စာများ\n"
+            "• Profile, AFK, Notes နှင့် Member ID\n"
+            "• Admin ထံ Report တင်ခြင်းနှင့် Report စီမံခြင်း\n"
+            "• /help မှ အသုံးပြုပုံအပြည့်အစုံ ကြည့်ပါ။"
+        ),
+        "start:games": (
+            "🎮 GAMES & COINS\n\n"
+            "• Quiz, Fish, Hunt, Mines, Spin နှင့် Duel\n"
+            "• Daily Coins, Balance နှင့် Leaderboards\n"
+            "• /games ဖြင့် Game Commands ကြည့်ပါ။"
+        ),
+        "start:extras": (
+            "🎵 MUSIC & EXTRAS\n\n"
+            "• /play သီချင်းအမည် — Voice Chat ထဲ ဖွင့်ရန်\n"
+            "• /audio သီချင်းအမည် — Group Chat ထဲ Audio ပို့ရန်\n"
+            "• /pause /resume /skip /stop /queue /song /volume — Music Controls\n"
+            "• Relationship Features\n"
+            "• Waifu Cards & Drops\n"
+            "• အသုံးပြုနိုင်မှုသည် Group Setting နှင့် Bot Permission ပေါ်မူတည်နိုင်ပါတယ်။"
+        ),
+    }
+    if query.data in sections:
+        await edit_screen(
+            sections[query.data],
+            InlineKeyboardMarkup([
+                [InlineKeyboardButton("📋 Main Menu", callback_data="start:menu")],
+                [InlineKeyboardButton("⬅️ Back to Welcome", callback_data="start:home")],
+            ]),
         )
         return
 
@@ -357,13 +489,22 @@ async def start_menu_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
         "• Group Admin များက စည်းကမ်း၊ Lock / Unlock နှင့် Welcome / Goodbye ကို စီမံနိုင်သည်။\n\n"
         "👥 3. Member Tools\n"
         "• Member ID၊ Profile၊ AFK၊ ကိုယ်ပိုင် Notes နှင့် Admin ထံ Report ပို့ခြင်း။\n\n"
-        "💘 4. Relationship System (18+)\n"
+        "🛡️ 3A. Pro Max Group Protection (Admin Commands)\n"
+        "• /protection status — Protection အခြေအနေကြည့်ရန်\n"
+        "• /protection on|off — Pro Protection Master ဖွင့်/ပိတ်\n"
+        "• /protection flood|caps|emoji|scam|edit on|off — ကာကွယ်မှုတစ်ခုချင်းစီ\n"
+        "• /memberaccess allow|deny|remove USER_ID [reason] — Member ခွင့်ပြု/တားမြစ်\n"
+        "• /contentlock contact|location|poll|game on|off — Content Lock\n"
+        "• /emergency on|off|status — အရေးပေါ် Group Lockdown\n"
+        "မှတ်ချက်: Pro Protection ကို ပုံမှန်အားဖြင့် OFF ထားပြီး Admin က ကိုယ်တိုင်ဖွင့်ရပါမယ်။\n"
+        "Scam/Fake Admin စစ်ဆေးမှုများသည် ခန့်မှန်းစနစ်ဖြစ်ပြီး Telegram native Report ကို Bot မမြင်နိုင်ပါ။\n\n"
+        "💘 4. Relationship System\n"
         "• Private Chat မှ Profile ဖန်တီး/ပြင်ဆင်ပြီး သဘောတူညီချက်ဖြင့် Publish လုပ်နိုင်သည်။\n"
         "• Channel Join စစ်ဆေးမှု၊ Profile ရှာဖွေမှု၊ Like၊ Report၊ Block / Unblock ပါဝင်သည်။\n"
         "• Group နှင့် DM များတွင် လက်ခံရန် ကိုယ်တိုင် Opt-in လုပ်ထားမှသာ Post ပို့မည်။\n\n"
         "👑 5. Bot Owner Tools\n"
         "• /owner — Owner Control Center\n"
-        "• /ad groups|users|all — ကြော်ငြာပို့ရန် (ကြော်ငြာစာကို Reply လုပ်ပြီး သုံးပါ)\n"
+        "• /ad groups|users|all — ကြော်ငြာပို့ရန်\n"
         "• /adstats — ကြော်ငြာပို့နိုင်သည့် Group/User စာရင်း\n"
         "• /backup — Database Backup ယူရန်\n\n"
         "⚙️ 6. အရေးကြီး Commands\n"
@@ -375,16 +516,16 @@ async def start_menu_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
         "• /security on|off — Security ဖွင့်/ပိတ်ရန်\n"
         "• /rules — Group စည်းကမ်းကြည့်ရန်\n"
         "• /love — Relationship Menu\n\n"
-        "🎁 Coin Code ရရှိထားလျှင် /redeem CODE ဖြင့် Coin ရယူနိုင်ပါတယ်။\n\n"        "အသုံးပြုနိုင်သော Command အားလုံးကို /help မှာ ကြည့်နိုင်ပါတယ်။"
+        "🎁 Coin Code ရရှိထားလျှင် /redeem CODE ဖြင့် Coin ရယူနိုင်ပါတယ်။\n"
+        "အသုံးပြုနိုင်သော Command အားလုံးကို /help မှာ ကြည့်နိုင်ပါတယ်။"
     )
-    await query.edit_message_text(
+    await edit_screen(
         help_text,
-        reply_markup=InlineKeyboardMarkup([[
-            InlineKeyboardButton("⬅️ နောက်သို့", callback_data="start:home")
-        ]]),
+        InlineKeyboardMarkup([
+            [InlineKeyboardButton("📋 Main Menu", callback_data="start:menu")],
+            [InlineKeyboardButton("⬅️ Back to Welcome", callback_data="start:home")],
+        ]),
     )
-
-
 
 def register_seen_update(update):
     chat = update.effective_chat
@@ -490,153 +631,239 @@ async def ads_command(update, context):
     else:
         await ads_opt_out(update, context)
 
-async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    chat = update.effective_chat
-    language = get_settings(chat.id)["language"] if is_group(chat) else "both"
-    if language == "en":
-        english_help = (
-            "💎 𝗣𝗥𝗢 𝗥𝗘𝗣𝗟𝗬 𝗕𝗢𝗧 — 𝗛𝗘𝗟𝗣\n"
-            "━━━━━━━━━━━━━━━━━━━━\n\n"
-            "🤖 AUTO REPLY\n"
-            "/panel — Admin dashboard\n"
-            "/addreply keyword | reply — Add a text reply\n"
-            "/editreply ID | text — Edit a reply\n"
-            "/delreply ID — Delete a reply\n"
-            "/listreplies — List saved replies\n"
-            "/autoreply on|off — Enable or disable replies\n"
-            "/setmode exact|contains|startswith — Match mode\n"
-            "/setchance 0-100 — Reply probability\n"
-            "/setcooldown 0-3600 — Per-user cooldown\n"
-            "/setlang my|en|both — Help language\n"
-            "/setgroupcooldown 0-3600 — Group cooldown\n"
-            "/setflood 0-30 — Flood reply limit\n\n"
-            "🎮 GROUP GAMES & COINS\n"
-            "/games /balance /daily /topcoins\n"
-            "/quiz /answer 1-4 /fish /hunt /spin\n"
-            "/duel (reply) /duelaccept /dueldecline /game on|off (admin)\n\n"
-            "🛡️ SECURITY & MODERATION\n"
-            "/security on|off — Master security switch\n"
-            "/antilink on|off — Link filter\n"
-            "/antispam on|off — Duplicate text filter\n"
-            "/adultfilter on|off — 18+ text filter\n"
-            "/warn — Warn a replied-to member\n"
-            "/warns /resetwarn — Warning history / reset\n"
-            "/addfilterword /listfilterwords /delfilterword — Phrase filter\n\n"
-            "👥 MEMBER & GROUP TOOLS\n"
-            "/id /profile /afk reason /report reason\n"
-            "/reports /closereport ID — Report review\n"
-            "/note text /notes /delnote ID — Personal notes\n"
-            "/setrules text /rules /lock /unlock\n"
-            "/setwelcome on|off /setgoodbye on|off\n"
-            "/setwelcometext /setgoodbyetext — Custom messages\n\n"
-            "💘 RELATIONSHIP (18+)\n"
-            "/love — Relationship menu\n"
-            "/loveprofile — Create an 18+ profile in private chat\n"
-            "/lovepublish — Publish after consent and channel checks\n"
-            "/lovesearch — Browse profiles\n"
-            "/lovedeleteposts — Delete your published posts\n"
-            "/loveposts on|off — Group opt-in (admin)\n"
-            "/lovedm on|off — Private DM opt-in\n"
-            "/loveblock /loveunblock USER_ID — Block or unblock\n"
-            "/lovechannel add|remove|list — Owner channel settings\n"
-            "/lovereports — Owner report review\n\n"
-            "🧠 LEARNING & OWNER\n"
-            "/learned /forgetlearned ID\n"
-            "/setlearnthreshold 50-95 — Similarity threshold\n"
-            "/owner — Owner panel\n"
-            "/ownerban USER_ID reason /ownerunban USER_ID\n"
-            "/ad groups|users|all /adstats — Owner broadcast\n"
-            "/backup — Private database backup\n\n"
-            "💡 Media reply: reply to a photo/video/GIF/sticker and send /addreply keyword.\n"
-            "Some protections require the bot to be a group admin with the relevant permissions."
-        )
-        await update.effective_message.reply_text(english_help)
-        return
+def build_help_menu():
     text = (
-        "💎 𝗣𝗥𝗢 𝗥𝗘𝗣𝗟𝗬 𝗕𝗢𝗧 — 𝗖𝗢𝗠𝗠𝗔𝗡𝗗 𝗖𝗘𝗡𝗧𝗘𝗥\n"
-        "━━━━━━━━━━━━━━━━━━━━\n\n"
-        "Relationship (18+) Commands:\n"
-        "/love — Relationship Menu\n"
-        "/loveprofile — Profile ထည့်/ပြင် (Private Chat)\n"
-        "/lovepublish — Join စစ်ပြီး Profile Post တင်ရန်\n"
-        "/lovesearch — Profile ရှာရန်\n"
-        "/loveposts on|off — Group Post လက်ခံမှု (Admin)\n"
-        "/lovedm on|off — DM Post လက်ခံမှု\n"
-        "/loveblock USER_ID /loveunblock USER_ID — Block/Unblock\n"
-        "/lovedeleteposts — ကိုယ့် Post များဖျက်ရန်\n"
-        "/lovechannel add|remove|list — Owner Channel စီမံရန်\n"
-        "/lovereports — Owner Report စာရင်း\n\n"
-        "Group Admin Commands:\n"
-        "/panel — Dashboard ဖွင့်ရန်\n"
-        "/addreply keyword | reply — စာသား Reply ထည့်ရန်\n"
-        "Media Reply: ဓာတ်ပုံ/GIF/Video စာကို Reply လုပ်ပြီး /addreply keyword ဟု ပို့ရန်\n"
-        "/editreply ID | စာသား — ပြင်ရန်\n"
-        "/delreply ID — ဖျက်ရန်\n"
-        "/listreplies — စာရင်းကြည့်ရန်\n"
-        "/autoreply on|off — ဖွင့်/ပိတ်ရန်\n"
-        "/setmode exact|contains|startswith — Keyword စစ်နည်း\n"
-        "/setchance 0-100 — Reply ဖြစ်နိုင်ခြေ\n"
-        "/setcooldown 0-3600 — User တစ်ယောက်ချင်းစီ စောင့်ချိန်\n"
-        "/setlang my|en|both — Help Center ဘာသာစကား\n"
-        "/setpriority ID | -100..100 — ဦးစားပေးမှု\n"
-        "/setgroupcooldown 0-3600 — Group စောင့်ချိန်\n"
-        "/setflood 0-30 — Flood ကာကွယ်မှု\n"
-        "/setwelcome on|off — Welcome\n"
-        "/setgoodbye on|off — Goodbye\n"
-        "/setwelcometext စာသား — Welcome စာသားပြင်ရန်\n"
-        "/setgoodbyetext စာသား — Goodbye စာသားပြင်ရန်\n"
-        "/welcomepreview / /goodbyepreview — Preview ကြည့်ရန်\n"
-        "/resetwelcome / /resetgoodbye — မူလစာသားပြန်ထားရန်\n"
-        "🧠 Always-On Learning — Group စကားဝိုင်းမှ အလိုအလျောက် သင်ယူရန်\n"
-        "/security on|off — Group Security ဖွင့်/ပိတ်ရန်\n"
-        "/antilink on|off — Link ဖျက်ခြင်း\n"
-        "/antispam on|off — ထပ်ခါထပ်ခါစာ ဖျက်ခြင်း\n"
-        "/setraidlimit 3 — Anti-Nuke သတိပေးအဆင့်\n"
-        "/addfilterword စာသား — တားမြစ်စာသားထည့်ရန်\n"
-        "/listfilterwords — တားမြစ်စာသားစာရင်း\n"
-        "/delfilterword ID — တားမြစ်စာသားဖျက်ရန်\n"
-        "/adultfilter on|off — 18+ စာသား Filter\n"
-        "/warn အကြောင်းပြချက် — Reply လုပ်ထားသူကို Warn\n"
-        "/warns — Warn History ကြည့်ရန်\n"
-        "/resetwarn — Warn အားလုံးရှင်းရန်\n"
-        "/setwarnlimit 3 — Warn အများဆုံးအရေအတွက်\n"
-        "/setwarnaction mute|kick|ban — Warn ပြည့်လျှင် အရေးယူမှု\n"
-        "/learned — သင်ယူထားသော စကားတွဲကြည့်ရန်\n"
-        "/forgetlearned ID — သင်ယူထားသော စကားတွဲဖျက်ရန်\n"
-        "/setlearnthreshold 50-95 — တူညီမှုအဆင့် သတ်မှတ်ရန်\n"
-        "/replysettings — Setting ကြည့်ရန်\n"
-        "/stats — စာရင်းအင်း\n"
-        "/ownerban USER_ID အကြောင်းပြချက် — Bot အသုံးပြုခွင့်ပိတ်ရန် (Owner)\n"
-        "/ownerunban USER_ID — Bot အသုံးပြုခွင့်ပြန်ဖွင့်ရန် (Owner)\n"
-        "/backup — Database Backup ယူရန်\n"
-        "/id — User ID / Chat ID ကြည့်ရန်\n"
-        "/profile — Member Profile ကြည့်ရန်\n"
-        "/report — Reply လုပ်ထားသောစာကို Admin ထံ တိုင်ကြားရန်\n"
-        "/reports — Admin အတွက် Report စာရင်း\n"
-        "/closereport ID — Report ပိတ်ရန်\n"
-        "/afk အကြောင်းပြချက် — AFK ဖွင့်ရန်\n"
-        "/note စာသား — ကိုယ်ပိုင်မှတ်စုသိမ်းရန်\n"
-        "/notes — မှတ်စုစာရင်း\n"
-        "/delnote ID — မှတ်စုဖျက်ရန်\n"
-        "/setrules စည်းကမ်း — Group စည်းကမ်းသတ်မှတ်ရန် (Admin)\n"
-        "/rules — Group စည်းကမ်းကြည့်ရန်\n"
-        "/lock — Group စာပို့ခွင့်ပိတ်ရန် (Admin)\n"
-        "/unlock — Group စာပို့ခွင့်ဖွင့်ရန် (Admin)\n\n"
-        "🎮 Group Games & Coin Commands:\n"
-        "/games — ဂိမ်း Command စာရင်း\n"
-        "/balance — Coin / Level ကြည့်ရန်\n"
-        "/daily — နေ့စဉ် Coin 50 ယူရန်\n"
-        "/topcoins — Coin Top 10\n"
-        "/quiz /answer 1-4 — Quiz Battle\n"
-        "/fish — ငါးဖမ်းရန်\n"
-        "/hunt — Monster တိုက်ရန်\n"
-        "/spin — Lucky Spin (12 နာရီတစ်ကြိမ်)\n"
-        "/duel — Reply လုပ်ပြီး Duel စိန်ခေါ်ရန်\n"
-        "/duelaccept /dueldecline — Duel လက်ခံ/ငြင်းရန်\n"
-        "/game on|off — Admin: ဂိမ်းဖွင့်/ပိတ်ရန်\n\n"
-        "Keyword ပါဝင်တဲ့ Group စာကို Bot က သတ်မှတ်ထားတဲ့ Reply ဖြင့် ပြန်ဖြေပါမယ်။"
+        "╭━━━ 💗 𝗠𝗬𝗔𝗬𝗘 𝗛𝗘𝗟𝗣 𝗖𝗘𝗡𝗧𝗘𝗥 ━━━╮\n"
+        "┃  မြအေးရဲ့ Command များကို ကဏ္ဍအလိုက်\n"
+        "┃  သီးသန့်ခွဲပြီး လွယ်လွယ်ကူကူ ရှာနိုင်ပါတယ်။\n"
+        "╰━━━━━━━━━━━━━━━━━━━━━━╯\n\n"
+        "📌 လိုချင်တဲ့ကဏ္ဍကို အောက်က Button မှာနှိပ်ပါ။\n"
+        "👮 Admin Command အချို့ကို Group Admin များသာ သုံးနိုင်ပါတယ်။"
     )
-    await update.effective_message.reply_text(text)
+    keyboard = InlineKeyboardMarkup([
+        [InlineKeyboardButton("🤖 Auto Reply စနစ်", callback_data="help:auto"),
+         InlineKeyboardButton("🛡️ Group Security", callback_data="help:security")],
+        [InlineKeyboardButton("👥 Group & Member Tools", callback_data="help:members"),
+         InlineKeyboardButton("🎵 Music Player", callback_data="help:music")],
+        [InlineKeyboardButton("🎮 Games & Coins", callback_data="help:games"),
+         InlineKeyboardButton("💗 Relationship & Waifu", callback_data="help:extras")],
+        [InlineKeyboardButton("👑 Owner Commands", callback_data="help:owner")],
+    ])
+    return text, keyboard
+
+
+async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    text, keyboard = build_help_menu()
+    await update.effective_message.reply_text(text, reply_markup=keyboard)
+
+
+async def help_category_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    query = update.callback_query
+    if not query or not query.message:
+        return
+    await query.answer()
+    category = query.data.split(":", 1)[1]
+    if category == "home":
+        text, markup = build_help_menu()
+        await query.edit_message_text(text, reply_markup=markup)
+        return
+    sections = {
+        "auto": (
+            "╭━━ 🤖 𝗔𝗨𝗧𝗢 𝗥𝗘𝗣𝗟𝗬 ━━╮\n"
+            "┃ Keyword Reply • Media Reply • Learning\n"
+            "╰━━━━━━━━━━━━━━━━━━╯\n\n"
+            "➕ 𝗥𝗘𝗣𝗟𝗬 𝗠𝗔𝗡𝗔𝗚𝗘𝗠𝗘𝗡𝗧\n"
+            "/addreply keyword | reply — Reply အသစ်ထည့်ရန်\n"
+            "/addrandom keyword | A || B — Random Reply ထည့်ရန်\n"
+            "/editreply ID | text — Reply ပြင်ရန်\n"
+            "/delreply ID — Reply ဖျက်ရန်\n"
+            "/listreplies — Reply စာရင်းကြည့်ရန်\n"
+            "/replytoggle ID on|off — Reply တစ်ခုဖွင့်/ပိတ်\n"
+            "/setreplymode ID exact|contains|startswith|regex — Match Mode\n\n"
+            "⚙️ 𝗔𝗨𝗧𝗢 𝗥𝗘𝗣𝗟𝗬 𝗦𝗘𝗧𝗧𝗜𝗡𝗚𝗦\n"
+            "/autoreply on|off — Auto Reply ဖွင့်/ပိတ်\n"
+            "/setmode exact|contains|startswith — Keyword စစ်နည်း\n"
+            "/setchance 0-100 — Reply ဖြစ်နိုင်ခြေ\n"
+            "/setcooldown 0-3600 — User တစ်ဦးချင်းစောင့်ချိန်\n"
+            "/setgroupcooldown 0-3600 — Group စောင့်ချိန်\n"
+            "/setpriority ID | -100..100 — Reply ဦးစားပေးမှု\n"
+            "/setlang my|en|both — Help ဘာသာစကား\n"
+            "/replysettings — Auto Reply Settings ကြည့်ရန်\n"
+            "/stats — Reply စာရင်းအင်း\n\n"
+            "🧠 𝗖𝗛𝗔𝗧 𝗟𝗘𝗔𝗥𝗡𝗜𝗡𝗚\n"
+            "/learned — သင်ယူထားသော စကားတွဲများ\n"
+            "/forgetlearned ID — သင်ယူထားသော စကားတွဲဖျက်ရန်\n"
+            "/setlearnthreshold 50-95 — တူညီမှုအဆင့်သတ်မှတ်ရန်\n\n"
+            "🖼️ Media Reply ထည့်ရန် — Photo / GIF / Video ကို Reply လုပ်ပြီး /addreply keyword ပို့ပါ။"
+        ),
+        "security": (
+            "╭━━ 🛡️ 𝗚𝗥𝗢𝗨𝗣 𝗦𝗘𝗖𝗨𝗥𝗜𝗧𝗬 ━━╮\n"
+            "┃ Spam • Scam • Raid • Moderation\n"
+            "╰━━━━━━━━━━━━━━━━━━━━╯\n\n"
+            "🔐 𝗣𝗥𝗢𝗧𝗘𝗖𝗧𝗜𝗢𝗡\n"
+            "/security on|off — Security Master ဖွင့်/ပိတ်\n"
+            "/protection status — Pro Max အခြေအနေ\n"
+            "/protection on|off — Pro Protection ဖွင့်/ပိတ်\n"
+            "/protection flood|caps|emoji|scam|edit on|off — တစ်ခုချင်းစီထိန်းချုပ်ရန်\n"
+            "/antilink on|off — ခွင့်မပြုသော Link ဖျက်ရန်\n"
+            "/antispam on|off — Spam စာများကာကွယ်ရန်\n"
+            "/setflood 0-30 — Flood Limit သတ်မှတ်ရန်\n"
+            "/forwardlock on|off — Forward Lock\n"
+            "/servicemsg — Join/Leave/Pin Service Message စီမံရန်\n"
+            "/allowlink DOMAIN — ခွင့်ပြု Link Domain ထည့်ရန်\n"
+            "/allowedlinks — ခွင့်ပြုထားသော Domain များ\n"
+            "/disallowlink DOMAIN — Domain ခွင့်ပြုချက်ဖယ်ရန်\n"
+            "/medialock photo|video|sticker|document on|off — Media Lock\n"
+            "/medialocks — Media Lock အခြေအနေ\n\n"
+            "🚨 𝗥𝗔𝗜𝗗 & 𝗩𝗘𝗥𝗜𝗙𝗜𝗖𝗔𝗧𝗜𝗢𝗡\n"
+            "/raidguard status|on|off — Join Raid ကာကွယ်ရန်\n"
+            "/raidguard 8 60 — 60 sec အတွင်း Join 8 ယောက်ကို Alert\n"
+            "/setraidlimit 3 — Anti-Nuke Alert Threshold\n"
+            "/verify on|off|status — Member Verification\n"
+            "/verifytime 120 — Verify အချိန်သတ်မှတ်ရန်\n"
+            "/verifypending — Pending Member စာရင်း\n"
+            "/securityhealth — Bot Permission စစ်ရန်\n"
+            "/securitylogs 10 — Security မှတ်တမ်းကြည့်ရန်\n"
+            "/reportrisk — Report Abuse Risk စစ်ရန်\n\n"
+            "⚖️ 𝗠𝗢𝗗𝗘𝗥𝗔𝗧𝗜𝗢𝗡\n"
+            "/warn — Reply လုပ်ထားသူကို Warn\n"
+            "/warns — Warn History\n"
+            "/resetwarn — Warn History ရှင်းရန်\n"
+            "/setwarnlimit 3 — Warn Limit\n"
+            "/setwarnaction mute|kick|ban — Warn ပြည့်လျှင် အရေးယူရန်\n"
+            "/mute /unmute — Member Mute / Unmute\n"
+            "/tempban /unban — ယာယီ Ban / Unban\n"
+            "/adultfilter on|off — 18+ စာသား Filter\n"
+            "/addfilterword /listfilterwords /delfilterword — Blocked Phrase စီမံရန်\n"
+            "/memberaccess allow|deny|remove USER_ID — Member Access\n"
+            "/contentlock contact|location|poll|game on|off — Content Lock\n"
+            "/emergency on|off|status — Emergency Lockdown"
+        ),
+        "members": (
+            "╭━━ 👥 𝗚𝗥𝗢𝗨𝗣 & 𝗠𝗘𝗠𝗕𝗘𝗥 ━━╮\n"
+            "┃ Welcome • Rules • Reports • Admin Tools\n"
+            "╰━━━━━━━━━━━━━━━━━━━━━━╯\n\n"
+            "👋 𝗪𝗘𝗟𝗖𝗢𝗠𝗘 & 𝗚𝗢𝗢𝗗𝗕𝗬𝗘\n"
+            "/setwelcome on|off — Welcome ဖွင့်/ပိတ်\n"
+            "/setgoodbye on|off — Goodbye ဖွင့်/ပိတ်\n"
+            "/setwelcometext စာသား — Welcome စာပြင်ရန်\n"
+            "/setgoodbyetext စာသား — Goodbye စာပြင်ရန်\n"
+            "/welcomepreview — Welcome Preview\n"
+            "/goodbyepreview — Goodbye Preview\n"
+            "/resetwelcome /resetgoodbye — မူလစာပြန်ထားရန်\n\n"
+            "📜 𝗚𝗥𝗢𝗨𝗣 𝗠𝗔𝗡𝗔𝗚𝗘𝗠𝗘𝗡𝗧\n"
+            "/panel — Group Control Panel\n"
+            "/setrules စည်းကမ်းစာသား — Group Rules သတ်မှတ်ရန်\n"
+            "/rules — Group Rules ကြည့်ရန်\n"
+            "/lock /unlock — Group စာပို့ခွင့် Lock / Unlock\n"
+            "/reports — Admin Report စာရင်း\n"
+            "/closereport ID — Report ပိတ်ရန်\n\n"
+            "🙋 𝗠𝗘𝗠𝗕𝗘𝗥 𝗧𝗢𝗢𝗟𝗦\n"
+            "/id — User ID / Chat ID\n"
+            "/profile — Member Profile\n"
+            "/afk အကြောင်းပြချက် — AFK သတ်မှတ်ရန်\n"
+            "/report အကြောင်းပြချက် — Admin ထံ Report ပို့ရန်\n"
+            "/note စာသား — ကိုယ်ပိုင် Note သိမ်းရန်\n"
+            "/notes — Note စာရင်း\n"
+            "/delnote ID — Note ဖျက်ရန်"
+        ),
+        "music": (
+            "╭━━ 🎵 𝗠𝗨𝗦𝗜𝗖 𝗣𝗟𝗔𝗬𝗘𝗥 ━━╮\n"
+            "┃ Voice Chat • Chat Audio • Player Controls\n"
+            "╰━━━━━━━━━━━━━━━━━━━━╯\n\n"
+            "/play သီချင်းအမည် — Group Voice Chat ထဲဖွင့်ရန်\n"
+            "/audio သီချင်းအမည် — Group ထဲ Audio File ပို့ရန်\n"
+            "/pause — သီချင်းခဏရပ်ရန်\n"
+            "/resume — ပြန်ဖွင့်ရန်\n"
+            "/skip — နောက်သီချင်းသို့သွားရန်\n"
+            "/stop — Music ရပ်ပြီး Queue ရှင်းရန်\n"
+            "/queue — Queue စာရင်းကြည့်ရန်\n"
+            "/song — လက်ရှိသီချင်းကြည့်ရန်\n"
+            "/volume 1-200 — အသံအတိုးအကျယ်ပြောင်းရန်\n\n"
+            "💡 Voice Chat Music အတွက် Music Assistant Session ချိတ်ထားရန်နှင့် Group Voice Chat ဖွင့်ထားရန် လိုအပ်ပါတယ်။"
+        ),
+        "games": (
+            "╭━━ 🎮 𝗚𝗔𝗠𝗘𝗦 & 𝗖𝗢𝗜𝗡𝗦 ━━╮\n"
+            "┃ Play • Earn • Compete\n"
+            "╰━━━━━━━━━━━━━━━━━━━━╯\n\n"
+            "🪙 𝗖𝗢𝗜𝗡𝗦 & 𝗥𝗔𝗡𝗞𝗜𝗡𝗚\n"
+            "/games — Game Command စာရင်း\n"
+            "/balance — Coin / Level ကြည့်ရန်\n"
+            "/daily — နေ့စဉ် Coin ယူရန်\n"
+            "/topcoins — Coin Leaderboard\n"
+            "/rank — Player Rank\n"
+            "/toprank — XP / Rank Leaderboard\n"
+            "/redeem CODE — Promo Code ဖြည့်ရန်\n\n"
+            "🎲 𝗚𝗥𝗢𝗨𝗣 𝗚𝗔𝗠𝗘𝗦\n"
+            "/quiz — Quiz စတင်ရန်\n"
+            "/answer 1-4 — Quiz ဖြေဆိုရန်\n"
+            "/fish — ငါးဖမ်းရန်\n"
+            "/hunt — Monster Hunt\n"
+            "/spin — Lucky Spin\n"
+            "/mines — Minefield စတင်ရန်\n"
+            "/pick 1-25 — Minefield နေရာရွေးရန်\n"
+            "/cashout — ဆုကြေးထုတ်ရန်\n"
+            "/duel — Member ကို Duel စိန်ခေါ်ရန်\n"
+            "/duelaccept /dueldecline — Duel လက်ခံ/ငြင်းရန်\n"
+            "/game on|off — Admin က Group Games ဖွင့်/ပိတ်ရန်\n\n"
+            "🧙 𝗥𝗣𝗚 𝗖𝗢𝗠𝗠𝗔𝗡𝗗𝗦\n"
+            "/rpg /missions /missionclaim /achievements\n"
+            "/shop /buy /inventory /equip /rpgdaily\n"
+            "/adventure /rpgtop /guild /guildtop\n"
+            "/gear /gearbuy /gearequip /boss /bossattack\n"
+            "/ultimate /dungeon /summon /heroes /treasure"
+        ),
+        "extras": (
+            "╭━━ 💗 𝗥𝗘𝗟𝗔𝗧𝗜𝗢𝗡𝗦𝗛𝗜𝗣 & 𝗪𝗔𝗜𝗙𝗨 ━━╮\n"
+            "┃ Optional Social & Collectible Features\n"
+            "╰━━━━━━━━━━━━━━━━━━━━━━━━╯\n\n"
+            "💞 𝗥𝗘𝗟𝗔𝗧𝗜𝗢𝗡𝗦𝗛𝗜𝗣 (18+)\n"
+            "/love — Relationship Menu\n"
+            "/loveprofile — Private Chat မှ Profile ပြင်ရန်\n"
+            "/lovepublish — Consent / Channel Check ပြီး Publish\n"
+            "/lovesearch — Profile ရှာရန်\n"
+            "/loveposts on|off — Group Post ခွင့်ပြုရန် (Admin)\n"
+            "/lovedm on|off — DM Post ခွင့်ပြုရန်\n"
+            "/loveblock USER_ID /loveunblock USER_ID — Block / Unblock\n"
+            "/lovedeleteposts — ကိုယ့် Post ဖျက်ရန်\n"
+            "/lovechannel add|remove|list — Owner Channel Settings\n"
+            "/lovechannels — Owner Channel စာရင်း\n"
+            "/lovereports — Owner Relationship Reports\n\n"
+            "🌸 𝗪𝗔𝗜𝗙𝗨 𝗖𝗔𝗥𝗗𝗦\n"
+            "/harem — ကိုယ့် Waifu Collection ကြည့်ရန်\n"
+            "/waifuadd — Owner က Photo Reply ဖြင့် Card ထည့်ရန်\n"
+            "/waifudrop — Admin က Card Drop လုပ်ရန်\n"
+            "/waifuauto — Auto Drop ဖွင့်/ပိတ်ရန်\n"
+            "/waifuinterval — Drop ကြား Message အရေအတွက်သတ်မှတ်ရန်"
+        ),
+        "owner": (
+            "╭━━ 👑 𝗢𝗪𝗡𝗘𝗥 𝗖𝗢𝗡𝗧𝗥𝗢𝗟 ━━╮\n"
+            "┃ Bot Owner သာ အသုံးပြုနိုင်သော Commands\n"
+            "╰━━━━━━━━━━━━━━━━━━━━╯\n\n"
+            "/owner — Owner Control Panel\n"
+            "/ownerban USER_ID အကြောင်းပြချက် — Bot Access ပိတ်ရန်\n"
+            "/ownerunban USER_ID — Bot Access ပြန်ဖွင့်ရန်\n"
+            "/backup — Database Backup ရယူရန်\n"
+            "/importsqlite — Old SQLite Backup Import\n"
+            "/ad groups|users|all — Announcement ပို့ရန်\n"
+            "/adstats — Broadcast စာရင်းကြည့်ရန်\n"
+            "/codecreate — Coin Promo Code ဖန်တီးရန်\n"
+            "/coderevoke CODE — Promo Code ပိတ်ရန်\n"
+            "/codestats — Promo Code စာရင်းကြည့်ရန်\n"
+            "/getfileid — Start Banner File ID ရယူရန်"
+        ),
+    }
+    body = sections.get(category)
+    if not body:
+        await query.answer("ကဏ္ဍကို မတွေ့ပါ။", show_alert=True)
+        return
+    keyboard = InlineKeyboardMarkup([
+        [InlineKeyboardButton("📚 Help Center သို့ပြန်ရန်", callback_data="help:home")],
+        [InlineKeyboardButton("🏠 Main Menu", callback_data="start:menu")],
+    ])
+    await query.edit_message_text(body, reply_markup=keyboard)
+
+
 
 
 async def add_reply(update, context):
@@ -971,6 +1198,15 @@ async def member_update(update, context):
     # Keep an explicit trace so missed Telegram service updates can be diagnosed in Render logs.
     if msg.new_chat_members:
         logger.info("New-member service update received: chat_id=%s count=%s", chat.id, len(msg.new_chat_members))
+        try:
+            await track_join_raid(context.bot, chat, msg.new_chat_members)
+        except Exception:
+            logger.exception("Anti-raid join tracking failed: chat_id=%s", chat.id)
+        for joined_member in msg.new_chat_members:
+            try:
+                await verify_new_member(context.bot, chat, joined_member)
+            except Exception:
+                logger.exception("Member verification setup failed: chat_id=%s user_id=%s", chat.id, joined_member.id)
     if msg.left_chat_member:
         logger.info("Left-member service update received: chat_id=%s user_id=%s", chat.id, msg.left_chat_member.id)
     try:
@@ -1124,6 +1360,12 @@ def build_group_panel(chat_id):
          InlineKeyboardButton("🔗 Anti-link " + state(security["anti_link"]), callback_data="panel:antilink")],
         [InlineKeyboardButton("🚫 Anti-spam " + state(security["anti_spam"]), callback_data="panel:antispam"),
          InlineKeyboardButton("🔞 Adult Filter " + state(moderation["adult_filter"]), callback_data="panel:adult")],
+        [InlineKeyboardButton("🛡️ Security Center", callback_data="panel:securitycenter"),
+         InlineKeyboardButton("👥 Member Safety", callback_data="panel:membersafety")],
+        [InlineKeyboardButton("🔒 Lock & Filter", callback_data="panel:lockfilter"),
+         InlineKeyboardButton("⚖️ Punishment", callback_data="panel:punishment")],
+        [InlineKeyboardButton("👮 Admin Tools", callback_data="panel:admintools"),
+         InlineKeyboardButton("📜 Security Logs", callback_data="panel:securitylogs")],
         [InlineKeyboardButton("🔗 Allowed Links", callback_data="panel:allowlinks"),
          InlineKeyboardButton("⚠️ Warn Settings", callback_data="panel:warnsettings")],
         [InlineKeyboardButton("🎮 Group Games " + state(games_enabled(chat_id)), callback_data="panel:game")],
@@ -1187,6 +1429,137 @@ async def panel_callback(update, context):
         set_moderation_setting(chat.id, "adult_filter", int(not current))
     elif action == "game":
         set_games_enabled(chat.id, not games_enabled(chat.id))
+    elif action == "securitycenter":
+        sec = get_security(chat.id)
+        mod = get_moderation_settings(chat.id)
+        from protection_suite import _settings as get_protection_settings
+        pro = get_protection_settings(chat.id)
+        body = (
+            "🛡️ SECURITY CENTER\n━━━━━━━━━━━━━━━━━━━━\n"
+            f"Master Security: {'ON' if sec['enabled'] else 'OFF'}\n"
+            f"Anti-Link: {'ON' if sec['anti_link'] else 'OFF'}\n"
+            f"Anti-Spam: {'ON' if sec['anti_spam'] else 'OFF'}\n"
+            f"Pro Protection: {'ON' if pro['enabled'] else 'OFF'}\n"
+            f"Flood / CAPS / Emoji / Scam / Rapid Edit: "
+            f"{pro['anti_flood']} / {pro['anti_caps']} / {pro['anti_emoji']} / {pro['anti_scam']} / {pro['edit_guard']}\n"
+            f"Adult Text Filter: {'ON' if mod['adult_filter'] else 'OFF'}\n\n"
+            "/protection status — အခြေအနေကြည့်ရန်\n"
+            "/protection on|off — Master Protection\n"
+            "/protection flood|caps|emoji|scam|edit on|off\n"
+            "/memberaccess allow|deny|remove USER_ID [reason]\n"
+            "/emergency on|off|status — Group Lockdown"
+        )
+        await q.edit_message_text(body, reply_markup=InlineKeyboardMarkup([
+            [InlineKeyboardButton("🛡️ Master ON/OFF", callback_data="panel:security")],
+            [InlineKeyboardButton("🔗 Anti-Link", callback_data="panel:antilink"),
+             InlineKeyboardButton("🚫 Anti-Spam", callback_data="panel:antispam")],
+            [InlineKeyboardButton("🔞 Adult Filter", callback_data="panel:adult")],
+            [InlineKeyboardButton("⬅️ Main Menu", callback_data="panel:back")],
+        ]))
+        return
+    elif action == "membersafety":
+        sec = get_security(chat.id)
+        body = (
+            "👥 MEMBER SAFETY\n━━━━━━━━━━━━━━━━━━━━\n"
+            f"Anti-Nuke Alert Threshold: {sec['raid_limit']} actions / 60 sec\n\n"
+            "/setraidlimit 3 — သတိပေးအဆင့်ပြင်ရန်\n"
+            "/rules — Group စည်းကမ်းကြည့်ရန်\n"
+            "/setrules စည်းကမ်းစာသား — စည်းကမ်းသတ်မှတ်ရန်\n\n"
+            "/raidguard status — Join-Raid အခြေအနေ\n"
+            "/raidguard 8 60 — 60 စက္ကန့်အတွင်း 8 ယောက်ဝင်လျှင် Alert\n"
+            "/raidguard on|off — Anti-Raid ဖွင့်/ပိတ်\n"
+            "/verify status — Member Verification အခြေအနေ\n"
+            "/verify on|off — Join Verification ဖွင့်/ပိတ်\n"
+            "/verifytime 120 — Verify လုပ်ရန် အချိန်သတ်မှတ်\n"
+            "/verifypending — Pending Member စာရင်း / Admin Approve\n"
+            "/securitylogs 10 — နောက်ဆုံး Security Events\n"
+            "/securityhealth — Bot Admin Permission စစ်ရန်\n"
+            "/reportrisk — Report Command Abuse Risk မှတ်တမ်းကြည့်ရန်\n"
+            "Possible Fake Admin Alert: Role-like name များကို Admin စစ်ဆေးရန် သတိပေးမည် (Auto-Ban မလုပ်ပါ)\n"
+            "/reports — Open Reports ကြည့်ရန်\n\n"
+            "CAPTCHA: ဂဏန်းပေါင်းမေးခွန်း ၄ ခုရွေးချယ်မှု။ ၅ ကြိမ်မှားလျှင် Admin Review သို့ပို့မည်။\n"
+            "မှတ်ချက်: Verification မအောင်မြင်လျှင် Auto-Ban မလုပ်ပါ။"
+        )
+        await q.edit_message_text(body, reply_markup=InlineKeyboardMarkup([
+            [InlineKeyboardButton("⬅️ Main Menu", callback_data="panel:back")],
+        ]))
+        return
+    elif action == "lockfilter":
+        body = (
+            "🔒 LOCK & FILTER\n━━━━━━━━━━━━━━━━━━━━\n"
+            "/lock — Group စာပို့ခွင့်အားလုံး Lock\n"
+            "/unlock — Group စာပို့ခွင့် ပြန်ဖွင့်\n"
+            "/medialocks — Media Lock အခြေအနေ\n"
+            "/contentlock contact|location|poll|game on|off — အပို Lock များ\n"
+            "/forwardlock on|off|status — Forward စာများပိတ်/ဖွင့်\n"
+            "/servicemsg join|leave|pin on|off — Service Notice ထိန်းချုပ်ရန်\n"
+            "/medialock photo|video|sticker|gif|voice|audio|document|video_note on|off\n"
+            "/addfilterword စာသား — Blocked word ထည့်ရန်\n"
+            "/listfilterwords — Filter စာရင်း\n"
+            "/delfilterword ID — Filter ဖယ်ရန်\n"
+            "/allowlink domain.com — ခွင့်ပြု Domain\n"
+            "/allowedlinks — Domain စာရင်း\n"
+            "/disallowlink domain.com — Domain ဖယ်ရန်\n\n"
+            "Media Lock ကို အမျိုးအစားအလိုက် သီးခြားပိတ်နိုင်ပါတယ်။\n"
+            "Emergency Lockdown: /emergency on|off (မူလ Permission ပြန်ထားပေးမည်)\n"
+            "Content Lock: Contact / Location / Poll / Game"
+        )
+        await q.edit_message_text(body, reply_markup=InlineKeyboardMarkup([
+            [InlineKeyboardButton("⬅️ Main Menu", callback_data="panel:back")],
+        ]))
+        return
+    elif action == "punishment":
+        cfg = get_moderation_settings(chat.id)
+        body = (
+            "⚖️ PUNISHMENT CENTER\n━━━━━━━━━━━━━━━━━━━━\n"
+            f"Warn Limit: {cfg['warn_limit']}\n"
+            f"Warn Action: {cfg['warn_action']}\n"
+            f"Mute Duration: {cfg['mute_seconds']} seconds\n\n"
+            "/warn — Reply လုပ်ပြီး Warn ပေးရန်\n"
+            "/warns — Warn History\n"
+            "/resetwarn — Warn ရှင်းရန်\n"
+            "/tempban 10m|2h|1d — Reply လုပ်ထားသော User ကို ယာယီ Ban\n"
+            "/unban — Reply လုပ်ထားသော User ကို Unban (သို့) /unban USER_ID\n"
+            "/setwarnlimit 3 — Warn limit\n"
+            "/setwarnaction mute|kick|ban — Auto action\n"
+            "Deleted-message panel: Warn / Mute 1h / Ban"
+        )
+        await q.edit_message_text(body, reply_markup=InlineKeyboardMarkup([
+            [InlineKeyboardButton("⚠️ Warn Settings", callback_data="panel:warnsettings")],
+            [InlineKeyboardButton("⬅️ Main Menu", callback_data="panel:back")],
+        ]))
+        return
+    elif action == "admintools":
+        body = (
+            "👮 ADMIN TOOLS\n━━━━━━━━━━━━━━━━━━━━\n"
+            "• Group Admin စစ်ဆေးမှု\n"
+            "• Action Button နှိပ်သူကို ပြန်လည်စစ်ဆေးမှု\n"
+            "• Bot Owner / Group Admin ကာကွယ်မှု\n"
+            "• Group တစ်ခုချင်းစီ သီးခြား Setting\n\n"
+            "• Report Abuse Risk စောင့်ကြည့်မှု — /reportrisk\n"
+            "• Open Reports စစ်ဆေးရန် — /reports /closereport ID\n\n"
+            "Bot ကို Delete Messages နှင့် Restrict Members permission ပေးထားပါ။"
+        )
+        await q.edit_message_text(body, reply_markup=InlineKeyboardMarkup([
+            [InlineKeyboardButton("⬅️ Main Menu", callback_data="panel:back")],
+        ]))
+        return
+    elif action == "securitylogs":
+        with db() as conn:
+            warning_count = conn.execute("SELECT COUNT(*) n FROM warnings WHERE chat_id=? AND active=1", (chat.id,)).fetchone()["n"]
+            recent_warnings = conn.execute("SELECT user_id,reason FROM warnings WHERE chat_id=? ORDER BY id DESC LIMIT 5", (chat.id,)).fetchall()
+            raid_count = conn.execute("SELECT COUNT(*) n FROM raid_actions WHERE chat_id=? AND created_at>?", (chat.id, time.time()-86400)).fetchone()["n"]
+            audit_rows = conn.execute("SELECT event_type,target_id,details FROM security_audit_logs WHERE chat_id=? ORDER BY id DESC LIMIT 5", (chat.id,)).fetchall()
+        rows = [f"• {r['event_type']} · User {r['target_id']}: {r['details']}" for r in audit_rows]
+        body = ("📜 SECURITY LOGS\n━━━━━━━━━━━━━━━━━━━━\n"
+                f"Active Warnings: {warning_count}\n"
+                f"Anti-Nuke events (24h): {raid_count}\n\n"
+                + ("\n".join(rows) if rows else "Security Audit မှတ်တမ်း မရှိသေးပါ။")
+                + "\n\nအသေးစိတ်: /securitylogs 10\nရှာရန်: /securitylogs search keyword\nCSV ထုတ်ရန်: /securitylogs export 200")
+        await q.edit_message_text(body, reply_markup=InlineKeyboardMarkup([
+            [InlineKeyboardButton("⬅️ Main Menu", callback_data="panel:back")],
+        ]))
+        return
     elif action == "allowlinks":
         domains = list_allowed_domains(chat.id)
         body = "\n".join("• " + d for d in domains) or "ခွင့်ပြုထားသော Domain မရှိသေးပါ။"
@@ -1672,6 +2045,152 @@ async def reset_warn_command(update, context):
     if not await require_admin(update, context): return
     await reset_warnings(update, context)
 
+
+def parse_ban_duration(raw):
+    match = re.fullmatch(r"([1-9][0-9]*)(m|h|d)", (raw or "").lower())
+    if not match:
+        return None
+    amount, unit = int(match.group(1)), match.group(2)
+    seconds = amount * {"m": 60, "h": 3600, "d": 86400}[unit]
+    return seconds if 60 <= seconds <= 30 * 86400 else None
+
+
+async def tempban_command(update, context):
+    if not await require_admin(update, context):
+        return
+    msg, chat, actor = update.effective_message, update.effective_chat, update.effective_user
+    if not msg or not chat or chat.type not in ("group", "supergroup"):
+        return
+    reply = msg.reply_to_message
+    if not reply or not reply.from_user:
+        await msg.reply_text("အသုံးပြုပုံ: User ရဲ့စာကို Reply လုပ်ပြီး /tempban 10m အကြောင်းပြချက်")
+        return
+    target = reply.from_user
+    if target.is_bot or target.id == OWNER_ID or target.id == actor.id:
+        await msg.reply_text("ဒီအကောင့်ကို Temporary Ban မလုပ်နိုင်ပါ။")
+        return
+    duration = parse_ban_duration(context.args[0] if context.args else "")
+    if duration is None:
+        await msg.reply_text("အချိန်ပုံစံ: 10m / 2h / 1d (1 မိနစ် မှ 30 ရက်အတွင်း)")
+        return
+    try:
+        member = await context.bot.get_chat_member(chat.id, target.id)
+        if member.status in ("administrator", "creator"):
+            await msg.reply_text("Group Admin ကို Ban မလုပ်နိုင်ပါ။ အရင် Demote လုပ်ရန်လိုပါတယ်။")
+            return
+        until = int(time.time()) + duration
+        await context.bot.ban_chat_member(chat.id, target.id, until_date=until)
+        reason = " ".join(context.args[1:]).strip() or "Group စည်းကမ်းချိုးဖောက်မှု"
+        try:
+            from security_audit import log_security_event
+            log_security_event(chat.id, "temporary_ban", reason, actor.id, target.id)
+        except Exception:
+            pass
+        await msg.reply_text(f"⏳ {target.full_name} ကို {context.args[0]} အတွက် Temporary Ban လုပ်ပြီးပါပြီ။\nအကြောင်းပြချက်: {reason}\nTelegram က သတ်မှတ်ချိန်ပြည့်လျှင် Ban ကို အလိုအလျောက် ရုပ်သိမ်းပေးပါမယ်။")
+    except TelegramError as exc:
+        await msg.reply_text(f"❌ Temporary Ban မအောင်မြင်ပါ။ Bot ရဲ့ Ban Users permission စစ်ပါ။ ({type(exc).__name__})")
+
+
+
+
+async def mute_command(update, context):
+    if not await require_admin(update, context):
+        return
+    msg, chat, actor = update.effective_message, update.effective_chat, update.effective_user
+    if not msg or not chat or chat.type not in ("group", "supergroup"):
+        return
+    if not msg.reply_to_message or not msg.reply_to_message.from_user:
+        await msg.reply_text("အသုံးပြုပုံ: User ရဲ့စာကို Reply လုပ်ပြီး /mute 30m အကြောင်းပြချက်")
+        return
+    target = msg.reply_to_message.from_user
+    if target.is_bot or target.id in (OWNER_ID, actor.id):
+        await msg.reply_text("ဒီအကောင့်ကို Mute မလုပ်နိုင်ပါ။")
+        return
+    duration = parse_ban_duration(context.args[0] if context.args else "")
+    if duration is None:
+        await msg.reply_text("အချိန်ပုံစံ: 10m / 2h / 1d (1 မိနစ် မှ 30 ရက်အတွင်း)")
+        return
+    try:
+        member = await context.bot.get_chat_member(chat.id, target.id)
+        if member.status in ("administrator", "creator"):
+            await msg.reply_text("Group Admin ကို Mute မလုပ်နိုင်ပါ။")
+            return
+        permissions = ChatPermissions(
+            can_send_messages=False, can_send_audios=False, can_send_documents=False,
+            can_send_photos=False, can_send_videos=False, can_send_video_notes=False,
+            can_send_voice_notes=False, can_send_polls=False,
+            can_send_other_messages=False, can_add_web_page_previews=False,
+        )
+        await context.bot.restrict_chat_member(chat.id, target.id, permissions=permissions, until_date=int(time.time()) + duration)
+        reason = " ".join(context.args[1:]).strip() or "Admin သတ်မှတ်ထားသော Mute"
+        from security_audit import log_security_event
+        log_security_event(chat.id, "manual_mute", reason, actor.id, target.id)
+        await msg.reply_text(f"🔇 {target.full_name} ကို {context.args[0]} Mute လုပ်ပြီးပါပြီ။\\nအကြောင်းပြချက်: {reason}")
+    except TelegramError as exc:
+        await msg.reply_text(f"❌ Mute မအောင်မြင်ပါ။ Bot ရဲ့ Restrict Members permission စစ်ပါ။ ({type(exc).__name__})")
+
+
+async def unmute_command(update, context):
+    if not await require_admin(update, context):
+        return
+    msg, chat, actor = update.effective_message, update.effective_chat, update.effective_user
+    if not msg or not chat or chat.type not in ("group", "supergroup"):
+        return
+    if not msg.reply_to_message or not msg.reply_to_message.from_user:
+        await msg.reply_text("အသုံးပြုပုံ: User ရဲ့စာကို Reply လုပ်ပြီး /unmute")
+        return
+    target = msg.reply_to_message.from_user
+    if target.is_bot or target.id == OWNER_ID:
+        await msg.reply_text("ဒီအကောင့်ကို Unmute မလုပ်နိုင်ပါ။")
+        return
+    try:
+        member = await context.bot.get_chat_member(chat.id, target.id)
+        if member.status in ("administrator", "creator"):
+            await msg.reply_text("Group Admin ကို Unmute မလိုအပ်ပါ။")
+            return
+        group = await context.bot.get_chat(chat.id)
+        if group.permissions is None:
+            await msg.reply_text("Group ရဲ့ Default Permission ကို ဖတ်မရပါ။")
+            return
+        await context.bot.restrict_chat_member(chat.id, target.id, permissions=group.permissions)
+        from security_audit import log_security_event
+        log_security_event(chat.id, "manual_unmute", "Admin restored default group permissions", actor.id, target.id)
+        await msg.reply_text(f"🔊 {target.full_name} ကို Unmute လုပ်ပြီးပါပြီ။")
+    except TelegramError as exc:
+        await msg.reply_text(f"❌ Unmute မအောင်မြင်ပါ။ Bot permission စစ်ပါ။ ({type(exc).__name__})")
+
+
+async def unban_command(update, context):
+    if not await require_admin(update, context):
+        return
+    msg, chat = update.effective_message, update.effective_chat
+    if not msg or not chat or chat.type not in ("group", "supergroup"):
+        return
+    target_id = None
+    target_name = ""
+    if msg.reply_to_message and msg.reply_to_message.from_user:
+        target = msg.reply_to_message.from_user
+        target_id, target_name = target.id, target.full_name
+    elif context.args and context.args[0].isdigit():
+        target_id = int(context.args[0])
+        target_name = str(target_id)
+    if not target_id:
+        await msg.reply_text("အသုံးပြုပုံ: /unban (User ရဲ့စာကို Reply) သို့မဟုတ် /unban USER_ID")
+        return
+    if target_id == OWNER_ID:
+        await msg.reply_text("Bot Owner ကို ဒီ command နဲ့ Unban မလုပ်နိုင်ပါ။")
+        return
+    try:
+        await context.bot.unban_chat_member(chat.id, target_id, only_if_banned=True)
+        try:
+            from security_audit import log_security_event
+            log_security_event(chat.id, "manual_unban", "Admin manually unbanned member", update.effective_user.id, target_id)
+        except Exception:
+            pass
+        await msg.reply_text(f"✅ {target_name} ကို Unban လုပ်ပြီးပါပြီ။")
+    except TelegramError as exc:
+        await msg.reply_text(f"❌ Unban မအောင်မြင်ပါ။ User ID နဲ့ Bot Permission စစ်ပါ။ ({type(exc).__name__})")
+
 async def set_warn_limit_command(update, context):
     if not await require_admin(update, context): return
     if not context.args or not context.args[0].isdigit() or not 2 <= int(context.args[0]) <= 20:
@@ -1694,7 +2213,6 @@ async def security_command(update, context):
     value=int(context.args[0].lower()=="on")
     set_security(update.effective_chat.id,"enabled",value)
     await update.effective_message.reply_text("🛡️ Group Security ဖွင့်ပြီးပါပြီ။" if value else "Group Security ပိတ်ပြီးပါပြီ။")
-
 async def antilink_command(update, context):
     if not await require_admin(update, context): return
     if not context.args or context.args[0].lower() not in ("on","off"):
@@ -1770,10 +2288,20 @@ async def owner_security_callback(update, context):
 
 async def post_shutdown(app):
     """Stop optional music services and release PostgreSQL resources."""
+    global _POT_PROVIDER_PROCESS
     try:
         await stop_music()
     except Exception:
         logger.exception("Could not stop Music Assistant")
+    if _POT_PROVIDER_PROCESS and _POT_PROVIDER_PROCESS.poll() is None:
+        try:
+            _POT_PROVIDER_PROCESS.terminate()
+            _POT_PROVIDER_PROCESS.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            _POT_PROVIDER_PROCESS.kill()
+        except Exception:
+            logger.exception("Could not stop YouTube PO-token provider")
+        _POT_PROVIDER_PROCESS = None
     try:
         from database import close_pool
         close_pool()
@@ -1781,7 +2309,58 @@ async def post_shutdown(app):
         logger.exception("Could not close PostgreSQL connection pool")
 
 
+async def _start_music_pot_provider():
+    """Start the local bgutil PO-token service before the music downloader."""
+    global _POT_PROVIDER_PROCESS
+    deno = Path("/opt/render/project/.deno/bin/deno")
+    modules = Path("/opt/render/project/bgutil-ytdlp-pot-provider/server/node_modules")
+    if not deno.exists() or not modules.exists():
+        logger.warning("YouTube PO-token provider files are missing; YouTube may fail")
+        return
+    try:
+        _POT_PROVIDER_PROCESS = subprocess.Popen(
+            [
+                str(deno), "run", "--allow-env", "--allow-net",
+                "--allow-ffi=.", "--allow-read=.", "../src/main.ts",
+                "--host", "127.0.0.1",
+            ],
+            cwd=str(modules),
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.STDOUT,
+        )
+        for _ in range(40):
+            if _POT_PROVIDER_PROCESS.poll() is not None:
+                logger.error("YouTube PO-token provider exited during startup")
+                _POT_PROVIDER_PROCESS = None
+                return
+            try:
+                with socket.create_connection(("127.0.0.1", 4416), timeout=0.3):
+                    logger.info("YouTube PO-token provider is ready on 127.0.0.1:4416")
+                    return
+            except OSError:
+                await asyncio.sleep(0.25)
+        logger.warning("YouTube PO-token provider did not become ready within 10 seconds")
+    except Exception:
+        logger.exception("Could not start YouTube PO-token provider")
+
+
 async def post_init(app):
+    # Expire verification challenges on schedule; members stay restricted
+    # until they pass verification or an admin explicitly approves them.
+    if app.job_queue:
+        app.job_queue.run_repeating(
+            expire_verification_challenges,
+            interval=15,
+            first=15,
+            name="expire_member_verification_challenges",
+        )
+
+    # Start the local YouTube PO-token provider before yt-dlp is initialized.
+    if all(os.getenv(key, "").strip() for key in (
+        "MUSIC_API_ID", "MUSIC_API_HASH", "MUSIC_SESSION_STRING"
+    )):
+        await _start_music_pot_provider()
+
     # The separate user account joins group voice chats when credentials are configured.
     await start_music()
 
@@ -1824,6 +2403,8 @@ async def post_init(app):
         ("help", "Help and commands"),
         ("games", "Group games and coin commands"),
         ("play", "Play a YouTube song in group voice chat"),
+        ("audio", "Send a song as chat audio"),
+        ("panel", "Open group admin control panel"),
         ("pause", "Pause music"),
         ("resume", "Resume music"),
         ("skip", "Skip current song"),
@@ -1866,7 +2447,6 @@ async def post_init(app):
         ("adventure", "Explore a solo RPG dungeon"),
         ("rpgtop", "Show the RPG XP leaderboard"),
         ("game", "Admin: enable or disable group games"),
-        ("panel", "Admin dashboard"),
         ("addreply", "Add keyword reply"),
         ("editreply", "Edit a saved reply"),
         ("delreply", "Delete a saved reply"),
@@ -1881,6 +2461,10 @@ async def post_init(app):
         ("warn", "Warn a replied-to member"),
         ("warns", "Show warning history"),
         ("resetwarn", "Reset warning history"),
+        ("tempban", "Temporarily ban a replied-to member") ,
+        ("unban", "Unban a member by reply or user ID"),
+        ("mute", "Temporarily mute a replied-to member") ,
+        ("unmute", "Restore group permissions for a muted member"),
         ("setwarnlimit", "Set warning threshold"),
         ("setwarnaction", "Set automatic warning action"),
         ("setflood", "Set flood protection"),
@@ -1897,9 +2481,24 @@ async def post_init(app):
         ("stats", "Show group reply statistics"),
         ("backup", "Owner: download database backup"),
         ("security", "Toggle group security"),
+        ("protection", "Configure Pro Max anti-flood / scam / spam"),
+        ("memberaccess", "Admin: whitelist or blacklist a member"),
+        ("contentlock", "Lock contact, location, poll or game"),
+        ("emergency", "Emergency group lockdown / restore"),
+        ("forwardlock", "Toggle forwarded-message lock"),
+        ("servicemsg", "Configure join/leave/pin service notice cleanup"),
         ("antilink", "Delete unauthorized links"),
         ("antispam", "Delete repeated spam"),
         ("setraidlimit", "Set anti-nuke alert threshold"),
+        ("medialock", "Lock or unlock one media type"),
+        ("medialocks", "Show media lock status"),
+        ("raidguard", "Configure join raid alerts"),
+        ("verify", "Configure new-member verification"),
+        ("verifytime", "Set member verification timeout"),
+        ("verifypending", "Review pending new members"),
+        ("securitylogs", "Show recent group security events"),
+        ("securityhealth", "Check bot security permissions"),
+        ("reportrisk", "Review suspicious report-command activity"),
         ("addfilterword", "Add blocked phrase"),
         ("listfilterwords", "List blocked phrases"),
         ("delfilterword", "Delete blocked phrase"),
@@ -1919,7 +2518,7 @@ async def post_init(app):
         ("rules", "Show group rules"),
         ("lock", "Admin: lock group messages"),
         ("unlock", "Admin: unlock group messages"),
-        ])
+        ][:100])  # Telegram Bot API allows at most 100 commands per scope.
     except TelegramError as exc:
         logger.warning("Telegram command registration skipped; bot startup will continue: %s", exc)
 
@@ -1941,7 +2540,15 @@ def main():
     init_db()
     init_learning_db()
     init_security_db()
+    init_forward_lock_db()
+    init_service_message_db()
     init_moderation_db()
+    init_action_db()
+    init_advanced_security()
+    init_member_verification()
+    init_security_audit()
+    init_report_abuse()
+    init_protection_suite()
     init_member_features()
     init_group_features()
     init_owner_control()
@@ -1957,6 +2564,7 @@ def main():
     app = Application.builder().token(BOT_TOKEN).concurrent_updates(12).post_init(post_init).post_shutdown(post_shutdown).build()
     app.add_handler(TypeHandler(Update, global_access_guard), group=-20)
     app.add_handler(CommandHandler("start", start))
+    app.add_handler(CommandHandler("getfileid", get_start_image_file_id))
     app.add_handler(CallbackQueryHandler(start_menu_callback, pattern=r"^start:"))
     app.add_handler(CallbackQueryHandler(rpg_menu_callback, pattern=r"^rpg:"))
     app.add_handler(CallbackQueryHandler(rpg_ultimate_callback, pattern=r"^rpgx:"))
@@ -1985,6 +2593,7 @@ def main():
     app.add_handler(MessageHandler(filters.ALL, track_chats), group=-10)
     app.add_handler(MessageHandler(filters.ALL, check_afk_mention), group=-9)
     app.add_handler(CommandHandler("help", help_command))
+    app.add_handler(CallbackQueryHandler(help_category_callback, pattern=r"^help:"))
     for music_handler in music_handlers():
         app.add_handler(music_handler)
     for waifu_handler in waifu_handlers():
@@ -2068,11 +2677,21 @@ def main():
     app.add_handler(CommandHandler("warn", warn_command))
     app.add_handler(CommandHandler("warns", warns_command))
     app.add_handler(CommandHandler("resetwarn", reset_warn_command))
+    app.add_handler(CommandHandler("tempban", tempban_command))
+    app.add_handler(CommandHandler("unban", unban_command))
+    app.add_handler(CommandHandler("mute", mute_command))
+    app.add_handler(CommandHandler("unmute", unmute_command))
     app.add_handler(CommandHandler("setwarnlimit", set_warn_limit_command))
     app.add_handler(CommandHandler("setwarnaction", set_warn_action_command))
     app.add_handler(CommandHandler("security", security_command))
+    app.add_handler(CommandHandler("protection", protection_command))
+    app.add_handler(CommandHandler("memberaccess", member_access_command))
+    app.add_handler(CommandHandler("contentlock", content_lock_command))
+    app.add_handler(CommandHandler("emergency", emergency_command))
     app.add_handler(CommandHandler("antilink", antilink_command))
     app.add_handler(CommandHandler("antispam", antispam_command))
+    app.add_handler(CommandHandler("forwardlock", forward_lock_command))
+    app.add_handler(CommandHandler("servicemsg", service_message_command))
     app.add_handler(CommandHandler("allowlink", allow_link_command))
     app.add_handler(CommandHandler("allowedlinks", allowed_links_command))
     app.add_handler(CommandHandler("disallowlink", disallow_link_command))
@@ -2080,6 +2699,15 @@ def main():
     app.add_handler(CommandHandler("addfilterword", add_filter_word_command))
     app.add_handler(CommandHandler("listfilterwords", list_filter_words_command))
     app.add_handler(CommandHandler("delfilterword", delete_filter_word_command))
+    app.add_handler(CommandHandler("medialock", media_lock_command))
+    app.add_handler(CommandHandler("medialocks", media_locks_command))
+    app.add_handler(CommandHandler("raidguard", raid_guard_command))
+    app.add_handler(CommandHandler("verify", verification_command))
+    app.add_handler(CommandHandler("verifytime", verification_timeout_command))
+    app.add_handler(CommandHandler("verifypending", verification_pending_command))
+    app.add_handler(CommandHandler("securitylogs", security_logs_command))
+    app.add_handler(CommandHandler("securityhealth", security_health_command))
+    app.add_handler(CommandHandler("reportrisk", report_risk_command))
     app.add_handler(CommandHandler("learned", learned_list_command))
     app.add_handler(CommandHandler("forgetlearned", forget_learned_command))
     app.add_handler(CommandHandler("setlearnthreshold", set_learn_threshold))
@@ -2088,14 +2716,23 @@ def main():
     app.add_handler(CommandHandler("backup", backup))
     app.add_handler(CommandHandler("importsqlite", import_sqlite_command))
     app.add_handler(CallbackQueryHandler(owner_security_callback, pattern=r"^raid:"))
+    app.add_handler(CallbackQueryHandler(moderation_action_callback, pattern=r"^modact:"))
+    app.add_handler(CallbackQueryHandler(verification_callback, pattern=r"^verify:"))
+    app.add_handler(CallbackQueryHandler(verification_admin_callback, pattern=r"^vadmin:"))
     app.add_handler(CallbackQueryHandler(lambda u, c: owner_callback(u, c, OWNER_ID), pattern=r"^owner:"))
     app.add_handler(CallbackQueryHandler(panel_callback, pattern=r"^panel:"))
     app.add_handler(ChatMemberHandler(lambda u, ctx: monitor_member_change(u, ctx, OWNER_ID), ChatMemberHandler.CHAT_MEMBER))
     app.add_handler(ChatMemberHandler(bot_membership_update, ChatMemberHandler.MY_CHAT_MEMBER))
-    app.add_handler(MessageHandler((filters.TEXT & ~filters.COMMAND) | filters.CAPTION, lambda u, ctx: moderate_content(u, ctx, OWNER_ID)), group=-2)
-    app.add_handler(MessageHandler((filters.TEXT & ~filters.COMMAND) | filters.CAPTION, lambda u, ctx: moderate_message(u, ctx, OWNER_ID), block=False), group=-1)
-    app.add_handler(MessageHandler(filters.StatusUpdate.NEW_CHAT_MEMBERS | filters.StatusUpdate.LEFT_CHAT_MEMBER, member_update), group=1)
-    app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_text))
+    app.add_handler(MessageHandler(filters.ALL & ~filters.COMMAND, lambda u, ctx: enforce_content_locks(u, ctx, OWNER_ID)), group=-5)
+    app.add_handler(MessageHandler(filters.ALL & ~filters.COMMAND, lambda u, ctx: enforce_media_lock(u, ctx, OWNER_ID)), group=-3)
+    app.add_handler(MessageHandler(filters.ALL & ~filters.COMMAND, lambda u, ctx: enforce_service_message_cleanup(u, ctx, OWNER_ID), block=False), group=-4)
+    app.add_handler(MessageHandler(filters.ALL & ~filters.COMMAND, lambda u, ctx: enforce_forward_lock(u, ctx, OWNER_ID)), group=-2)
+    app.add_handler(MessageHandler((filters.TEXT & ~filters.COMMAND) | filters.CAPTION, lambda u, ctx: moderate_content(u, ctx, OWNER_ID)), group=2)
+    app.add_handler(MessageHandler(filters.ALL & ~filters.COMMAND, lambda u, ctx: enforce_protection(u, ctx, OWNER_ID)), group=-1)
+    app.add_handler(MessageHandler(filters.ALL & ~filters.COMMAND, lambda u, ctx: moderate_message(u, ctx, OWNER_ID)), group=0)
+    app.add_handler(MessageHandler(filters.ALL & ~filters.COMMAND, lambda u, ctx: enforce_edit_guard(u, ctx, OWNER_ID)), group=1)
+    app.add_handler(MessageHandler(filters.StatusUpdate.NEW_CHAT_MEMBERS | filters.StatusUpdate.LEFT_CHAT_MEMBER, member_update), group=-8)
+    app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_text), group=3)
 
     webhook_path = hashlib.sha256(BOT_TOKEN.encode("utf-8")).hexdigest()
     port = int(os.getenv("PORT", "10000"))
