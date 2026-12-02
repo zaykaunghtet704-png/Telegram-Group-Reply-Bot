@@ -283,6 +283,134 @@ def _media_stream(track):
     return MediaStream(track["path"])
 
 
+def _internet_archive_download(query, folder, codec="opus"):
+    """Search Internet Archive's public API for downloadable, openly licensed audio.
+
+    Only accepts Public Domain, CC0, CC BY and CC BY-SA records. No API key,
+    scraping, login cookies, or third-party download service is used.
+    """
+    if query.startswith(("https://", "http://")):
+        return None
+
+    headers = {
+        "User-Agent": "MyaeTelegramMusic/1.0 (open audio search)",
+        "Accept": "application/json",
+    }
+    search_params = urllib.parse.urlencode({
+        "q": f'mediatype:audio AND title:"{query.replace(chr(34), "")}"',
+        "fl[]": ["identifier", "title", "creator", "licenseurl"],
+        "rows": 5,
+        "page": 1,
+        "output": "json",
+    }, doseq=True)
+    search_request = urllib.request.Request(
+        "https://archive.org/advancedsearch.php?" + search_params,
+        headers=headers,
+    )
+    with urllib.request.urlopen(search_request, timeout=8) as response:
+        payload = json.loads(response.read().decode("utf-8"))
+    docs = (payload.get("response") or {}).get("docs") or []
+    if not docs:
+        return None
+
+    allowed_license_markers = (
+        "creativecommons.org/publicdomain/zero/",
+        "creativecommons.org/publicdomain/mark/",
+        "creativecommons.org/licenses/by/",
+        "creativecommons.org/licenses/by-sa/",
+    )
+    max_bytes = (48 if codec == "mp3" else 150) * 1024 * 1024
+
+    for doc in docs:
+        identifier = str(doc.get("identifier") or "").strip()
+        if not identifier:
+            continue
+        license_url = str(doc.get("licenseurl") or "").lower()
+        if not any(marker in license_url for marker in allowed_license_markers):
+            continue
+
+        metadata_request = urllib.request.Request(
+            "https://archive.org/metadata/" + urllib.parse.quote(identifier, safe=""),
+            headers=headers,
+        )
+        try:
+            with urllib.request.urlopen(metadata_request, timeout=8) as response:
+                metadata_payload = json.loads(response.read().decode("utf-8"))
+            metadata = metadata_payload.get("metadata") or {}
+            files = metadata_payload.get("files") or []
+            # Require an explicit open license at item level as well.
+            item_license = str(metadata.get("licenseurl") or license_url).lower()
+            if not any(marker in item_license for marker in allowed_license_markers):
+                continue
+
+            candidates = []
+            for item in files:
+                name = str(item.get("name") or "")
+                ext = Path(name).suffix.lower()
+                if ext not in (".mp3", ".m4a", ".ogg", ".opus", ".flac", ".wav"):
+                    continue
+                if item.get("source") not in (None, "original"):
+                    continue
+                try:
+                    size = int(item.get("size") or 0)
+                except (TypeError, ValueError):
+                    size = 0
+                if size and size <= max_bytes:
+                    candidates.append((size, name))
+            if not candidates:
+                continue
+
+            # Prefer a reasonably sized original MP3, then other audio originals.
+            candidates.sort(key=lambda pair: (
+                Path(pair[1]).suffix.lower() != ".mp3",
+                pair[0],
+            ))
+            _, filename = candidates[0]
+            media_url = (
+                "https://archive.org/download/"
+                + urllib.parse.quote(identifier, safe="")
+                + "/"
+                + urllib.parse.quote(filename, safe="")
+            )
+            request = urllib.request.Request(media_url, headers=headers)
+            suffix = Path(filename).suffix.lower()
+            audio_path = Path(folder) / f"archive_{identifier}{suffix}"
+            total = 0
+            with urllib.request.urlopen(request, timeout=12) as response, open(audio_path, "wb") as output:
+                while True:
+                    chunk = response.read(256 * 1024)
+                    if not chunk:
+                        break
+                    total += len(chunk)
+                    if total > max_bytes:
+                        raise RuntimeError("Internet Archive audio file exceeds the size limit")
+                    output.write(chunk)
+            if not audio_path.exists() or audio_path.stat().st_size == 0:
+                continue
+
+            # PyTgCalls/FFmpeg can decode the common source formats directly.
+            title = metadata.get("title") or doc.get("title") or query
+            creator = metadata.get("creator") or doc.get("creator") or ""
+            if isinstance(creator, list):
+                creator = ", ".join(str(value) for value in creator[:3])
+            log.info("Music download succeeded via Internet Archive (%s)", identifier)
+            return {
+                "title": str(title),
+                "url": f"https://archive.org/details/{identifier}",
+                "duration": 0,
+                "path": str(audio_path),
+                "folder": folder,
+                "source": "Internet Archive (open license)",
+                "thumbnail": "",
+                "artist": str(creator),
+                "license": item_license,
+            }
+        except Exception as exc:
+            log.warning("Internet Archive item %s failed: %s", identifier, str(exc)[:180])
+            continue
+    return None
+
+
 async def _search_download(query, codec="opus"):
     """Fast metadata search, one PO-token-backed YouTube attempt, then SoundCloud."""
     import yt_dlp
@@ -331,6 +459,18 @@ async def _search_download(query, codec="opus"):
 
     def work():
         failures = []
+        # First try the Internet Archive's official, unauthenticated APIs.
+        # Only Public Domain / CC0 / CC BY / CC BY-SA full audio files are used.
+        if not is_url:
+            try:
+                archive_track = _internet_archive_download(query, folder, codec)
+                if archive_track:
+                    return archive_track
+                failures.append("Internet Archive: no matching openly licensed full track")
+            except Exception as exc:
+                failures.append(f"Internet Archive: {str(exc)[:180]}")
+                log.warning("Internet Archive search/download failed: %s", str(exc)[:300])
+
         for source_name, source_query in sources:
             options = dict(base_options)
             if source_name == "YouTube":
