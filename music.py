@@ -361,11 +361,13 @@ def _internet_archive_download(query, folder, codec="opus"):
                 continue
 
             # Prefer a reasonably sized original MP3, then other audio originals.
-            candidates.sort(key=lambda pair: (
-                Path(pair[1]).suffix.lower() != ".mp3",
-                pair[0],
-            ))
-            _, filename = candidates[0]
+            _, filename = max(
+                candidates,
+                key=lambda pair: (
+                    Path(pair[1]).suffix.lower() == ".mp3",
+                    pair[0],
+                ),
+            )
             media_url = (
                 "https://archive.org/download/"
                 + urllib.parse.quote(identifier, safe="")
@@ -394,10 +396,15 @@ def _internet_archive_download(query, folder, codec="opus"):
             if isinstance(creator, list):
                 creator = ", ".join(str(value) for value in creator[:3])
             log.info("Music download succeeded via Internet Archive (%s)", identifier)
+            raw_length = metadata.get("length") or 0
+            try:
+                duration = int(float(str(raw_length).split()[0]))
+            except (TypeError, ValueError):
+                duration = 0
             return {
                 "title": str(title),
                 "url": f"https://archive.org/details/{identifier}",
-                "duration": 0,
+                "duration": duration,
                 "path": str(audio_path),
                 "folder": folder,
                 "source": "Internet Archive (open license)",
