@@ -2518,7 +2518,7 @@ async def post_init(app):
         ("rules", "Show group rules"),
         ("lock", "Admin: lock group messages"),
         ("unlock", "Admin: unlock group messages"),
-        ])
+        ][:100])  # Telegram Bot API allows at most 100 commands per scope.
     except TelegramError as exc:
         logger.warning("Telegram command registration skipped; bot startup will continue: %s", exc)
 
