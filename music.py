@@ -528,7 +528,7 @@ async def _search_download(query, codec="opus"):
             options = dict(base_options)
             if source_name == "YouTube":
                 args = dict(options.get("extractor_args") or {})
-                args["youtube"] = {"player_client": ["tv", "mweb", "ios_producer"]}
+                args["youtube"] = {"player_client": ["mweb", "web_safari"]}
                 options["extractor_args"] = args
             else:
                 options.pop("js_runtimes", None)
