@@ -518,60 +518,105 @@ async def _search_download(query, codec="opus"):
         for source_name, source_query in sources:
             options = dict(base_options)
             if source_name == "YouTube":
-                # yt-dlp 2026.11.23 changed/fixed several YouTube player
-                # clients. Try current clients together in one extraction
-                # instead of making four slow sequential requests.
                 args = dict(options.get("extractor_args") or {})
-                args["youtube"] = {
-                    "player_client": ["tv", "mweb", "ios_producer"]
-                }
+                args["youtube"] = {"player_client": ["tv", "mweb", "ios_producer"]}
                 options["extractor_args"] = args
             else:
                 options.pop("js_runtimes", None)
                 options.pop("extractor_args", None)
 
-            ydl = None
-            # Ignore partial files left behind by a failed earlier provider.
-            files_before = {item.resolve() for item in Path(folder).iterdir() if item.is_file()}
+            search_ydl = None
             try:
-                ydl = yt_dlp.YoutubeDL(options)
-                info = ydl.extract_info(source_query, download=True)
-                if info and "entries" in info:
-                    info = next((entry for entry in info["entries"] if entry), None)
-                if not info:
-                    raise ValueError("သီချင်းမတွေ့ပါ။")
-
-                files = [
-                    item for item in Path(folder).iterdir()
-                    if item.is_file() and item.resolve() not in files_before
-                ]
-                preferred = [item for item in files if item.suffix.lower() == f".{codec}"]
-                candidates = preferred or files
+                # Resolve search results first, then download each candidate
+                # independently. This is important for SoundCloud: result 1
+                # may be DRM-protected while later results are playable.
+                search_options = dict(options)
+                search_options["skip_download"] = True
+                search_ydl = yt_dlp.YoutubeDL(search_options)
+                search_info = search_ydl.extract_info(source_query, download=False)
+                if not search_info:
+                    raise ValueError("သီချင်းရှာမတွေ့ပါ။")
+                entries = search_info.get("entries") if isinstance(search_info, dict) else None
+                candidates = [item for item in (entries or []) if item][:5]
                 if not candidates:
-                    raise FileNotFoundError("yt-dlp က Audio ဖိုင်မထုတ်ပေးနိုင်ပါ။")
+                    candidates = [search_info]
 
-                audio_path = max(candidates, key=lambda item: item.stat().st_size)
-                if audio_path.stat().st_size <= 0:
-                    raise FileNotFoundError("ရရှိလာတဲ့ Audio ဖိုင်က ဗလာဖြစ်နေပါတယ်။")
+                candidate_failures = []
+                for candidate in candidates:
+                    candidate_url = (
+                        candidate.get("webpage_url")
+                        or candidate.get("original_url")
+                        or candidate.get("url")
+                        or source_query
+                    )
+                    files_before = {
+                        item.resolve() for item in Path(folder).iterdir()
+                        if item.is_file()
+                    }
+                    download_ydl = None
+                    try:
+                        download_ydl = yt_dlp.YoutubeDL(options)
+                        downloaded = download_ydl.extract_info(candidate_url, download=True)
+                        if downloaded and downloaded.get("entries"):
+                            downloaded = next(
+                                (entry for entry in downloaded["entries"] if entry),
+                                downloaded,
+                            )
+                        if not downloaded:
+                            raise ValueError("သီချင်းဖိုင် မရရှိပါ။")
+                        files = [
+                            item for item in Path(folder).iterdir()
+                            if item.is_file() and item.resolve() not in files_before
+                        ]
+                        preferred = [
+                            item for item in files
+                            if item.suffix.lower() == f".{codec}"
+                        ]
+                        candidates_files = preferred or files
+                        if not candidates_files:
+                            raise FileNotFoundError("Audio ဖိုင် မထုတ်ပေးနိုင်ပါ။")
+                        audio_path = max(
+                            candidates_files, key=lambda item: item.stat().st_size
+                        )
+                        if audio_path.stat().st_size <= 0:
+                            raise FileNotFoundError("Audio ဖိုင် ဗလာဖြစ်နေပါတယ်။")
 
-                log.info("Music download succeeded via %s", source_name)
-                return {
-                    "title": info.get("title") or "Unknown",
-                    "url": info.get("webpage_url") or "",
-                    "duration": int(info.get("duration") or 0),
-                    "path": str(audio_path),
-                    "folder": folder,
-                    "source": source_name,
-                    "thumbnail": info.get("thumbnail") or next(
-                        (item.get("url") for item in sorted(
-                            info.get("thumbnails") or [],
-                            key=lambda item: (item.get("width") or 0) * (item.get("height") or 0),
-                            reverse=True,
-                        ) if item.get("url")),
-                        "",
-                    ),
-                    "artist": info.get("artist") or info.get("creator") or info.get("uploader") or "",
-                }
+                        log.info("Music download succeeded via %s", source_name)
+                        return {
+                            "title": downloaded.get("title") or candidate.get("title") or "Unknown",
+                            "url": downloaded.get("webpage_url") or candidate.get("webpage_url") or "",
+                            "duration": int(downloaded.get("duration") or candidate.get("duration") or 0),
+                            "path": str(audio_path),
+                            "folder": folder,
+                            "source": source_name,
+                            "thumbnail": downloaded.get("thumbnail") or candidate.get("thumbnail") or "",
+                            "artist": downloaded.get("artist") or downloaded.get("creator") or downloaded.get("uploader") or "",
+                        }
+                    except Exception as exc:
+                        candidate_error = str(exc)[:180]
+                        candidate_failures.append(candidate_error)
+                        log.warning(
+                            "Music candidate failed via %s (%s): %s",
+                            source_name,
+                            candidate.get("id") or candidate.get("title") or "unknown",
+                            candidate_error,
+                        )
+                        # Remove incomplete output before attempting the next
+                        # candidate, while keeping files from other providers isolated.
+                        for partial in Path(folder).iterdir():
+                            if partial.is_file() and partial.resolve() not in files_before:
+                                try:
+                                    partial.unlink()
+                                except OSError:
+                                    pass
+                    finally:
+                        if download_ydl:
+                            download_ydl.close()
+
+                raise RuntimeError(
+                    f"{source_name}: ရှာတွေ့သော သီချင်း {len(candidates)} ပုဒ်လုံး မရပါ။ "
+                    + " | ".join(candidate_failures[:3])
+                )
             except Exception as exc:
                 failures.append(f"{source_name}: {str(exc)[:220]}")
                 log.warning("Music source %s failed: %s", source_name, str(exc)[:500])
@@ -582,8 +627,8 @@ async def _search_download(query, codec="opus"):
                         except OSError:
                             pass
             finally:
-                if ydl:
-                    ydl.close()
+                if search_ydl:
+                    search_ydl.close()
 
         # Do not call the previously configured JioSaavn API here: it returned
         # HTTP 402 and only added another long timeout to every failed search.
