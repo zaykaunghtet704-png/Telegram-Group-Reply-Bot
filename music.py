@@ -238,7 +238,8 @@ async def _search_stream(query):
         sources = [("YouTube" if is_youtube_url else "Direct link", query)]
     else:
         target = await _resolve_youtube_target(query)
-        sources = [("YouTube", target), ("SoundCloud", f"scsearch1:{query}")]
+        # Ask SoundCloud for several matches rather than a single result.
+        sources = [("YouTube", target), ("SoundCloud", f"scsearch5:{query}")]
 
     def work():
         failures = []
