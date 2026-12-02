@@ -1,6 +1,8 @@
 import inspect
 import unittest
 
+from telegram.ext import CommandHandler
+
 import music
 
 
@@ -9,9 +11,13 @@ class MusicHandlerTests(unittest.TestCase):
         commands = {
             command
             for handler in music.music_handlers()
+            if isinstance(handler, CommandHandler)
             for command in handler.commands
         }
-        self.assertTrue({"play", "audio", "pause", "resume", "skip", "stop", "queue", "song", "volume"}.issubset(commands))
+        self.assertTrue(
+            {"play", "audio", "pause", "resume", "skip", "stop", "queue", "song", "volume"}
+            .issubset(commands)
+        )
 
     def test_chat_audio_handler_is_available_without_voice_session(self):
         self.assertTrue(callable(music.audio_command))
