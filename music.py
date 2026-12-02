@@ -762,11 +762,13 @@ async def play_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
     status = await msg.reply_text("🔎 သီချင်းအပြည့်ကို YouTube / SoundCloud မှာ ရှာပြီး ပြင်ဆင်နေပါတယ်...")
     track = None
+    stage = "search"
     try:
         # Download the complete audio file before starting playback. Remote
         # preview URLs (for example Deezer's 30-second preview) must not be
         # used for /play because they end before the full song.
         track = await _search_download(query, codec="opus")
+        stage = "voice_chat"
         async with _locks[chat.id]:
             if chat.id in _current:
                 _queues[chat.id].append(track)
@@ -782,7 +784,12 @@ async def play_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     except Exception as exc:
         _cleanup_track(track)
         log.exception("Music play failed")
-        await status.edit_text(f"❌ သီချင်းဖွင့်မရပါ။ Voice Chat ဖွင့်ထားပြီး Assistant ကို Group ထဲထည့်ထားပါ။\n{str(exc)[:250]}")
+        reason = (
+            "သီချင်းရင်းမြစ်က Audio ဖိုင် မပေးနိုင်ပါ။"
+            if stage == "search"
+            else "Voice Chat မှာ ဖွင့်မရပါ။ Voice Chat ဖွင့်ထားပြီး Assistant ရဲ့ Group ဝင်ခွင့်/ခွင့်ပြုချက်ကို စစ်ပါ။"
+        )
+        await status.edit_text(f"❌ {reason}\n{str(exc)[:250]}")
 
 
 def _format_duration(seconds):
@@ -942,8 +949,10 @@ async def audio_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     status = await msg.reply_text("🎧 Chat Audio အတွက် သီချင်းရှာနေပါတယ်...")
     track = None
+    stage = "search"
     try:
         track = await _search_download(query, codec="mp3")
+        stage = "send"
         await msg.reply_audio(
             audio=track["path"],
             title=track["title"][:64],
@@ -958,9 +967,12 @@ async def audio_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await status.delete()
     except Exception as exc:
         log.exception("Chat audio send failed")
-        await status.edit_text(
-            f"❌ Chat Audio ပို့မရပါ။ ခဏနေပြန်စမ်းပါ။\n{str(exc)[:200]}"
+        reason = (
+            "သီချင်းရင်းမြစ်က MP3 မရရှိပါ။"
+            if stage == "search"
+            else "Telegram ထဲ MP3 ပို့မရပါ။ ဖိုင်အရွယ်အစားနဲ့ Telegram connection ကို စစ်ပါ။"
         )
+        await status.edit_text(f"❌ {reason}\n{str(exc)[:200]}")
     finally:
         _cleanup_track(track)
 
