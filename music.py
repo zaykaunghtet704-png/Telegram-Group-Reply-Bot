@@ -494,14 +494,18 @@ async def _search_download(query, codec="opus"):
         sources = [("YouTube" if is_youtube_url else "Direct link", query)]
     else:
         youtube_target = await _resolve_youtube_target(query)
-        sources = [("YouTube", youtube_target), ("SoundCloud", f"scsearch1:{query}")]
+        # Search several SoundCloud candidates so one unavailable/DRM track
+        # does not prevent trying the next result.
+        sources = [("YouTube", youtube_target), ("SoundCloud", f"scsearch5:{query}")]
 
     def work():
         failures = []
         # First try the Internet Archive's official, unauthenticated APIs.
         # Only Public Domain / CC0 / CC BY / CC BY-SA full audio files are used.
-        if not is_url and not _has_myanmar_text(query):
+        if not is_url:
             try:
+                # Burmese-script queries are allowed too; returned items still
+                # require an explicit open license before download.
                 archive_track = _internet_archive_download(query, folder, codec)
                 if archive_track:
                     return archive_track
@@ -526,6 +530,8 @@ async def _search_download(query, codec="opus"):
                 options.pop("extractor_args", None)
 
             ydl = None
+            # Ignore partial files left behind by a failed earlier provider.
+            files_before = {item.resolve() for item in Path(folder).iterdir() if item.is_file()}
             try:
                 ydl = yt_dlp.YoutubeDL(options)
                 info = ydl.extract_info(source_query, download=True)
@@ -534,7 +540,10 @@ async def _search_download(query, codec="opus"):
                 if not info:
                     raise ValueError("သီချင်းမတွေ့ပါ။")
 
-                files = [item for item in Path(folder).iterdir() if item.is_file()]
+                files = [
+                    item for item in Path(folder).iterdir()
+                    if item.is_file() and item.resolve() not in files_before
+                ]
                 preferred = [item for item in files if item.suffix.lower() == f".{codec}"]
                 candidates = preferred or files
                 if not candidates:
