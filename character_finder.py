@@ -8,7 +8,6 @@ import json
 import logging
 import os
 import re
-import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -21,8 +20,7 @@ logger = logging.getLogger(__name__)
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "").strip()
 GEMINI_MODEL = os.getenv("CHARACTER_AI_MODEL", "gemini-2.5-flash").strip()
 MAX_IMAGE_BYTES = 10 * 1024 * 1024
-CHAT_COOLDOWN_SECONDS = 5
-_last_check = {}
+AI_SEMAPHORE = asyncio.Semaphore(3)
 
 
 def _gemini_request(image_bytes: bytes, mime_type: str) -> dict:
@@ -81,12 +79,6 @@ async def automatic_character_finder(update, context: ContextTypes.DEFAULT_TYPE)
         logger.warning("Character finder skipped: GEMINI_API_KEY is not configured")
         return
 
-    now = time.monotonic()
-    last = _last_check.get(chat.id, 0)
-    if now - last < CHAT_COOLDOWN_SECONDS:
-        return
-    _last_check[chat.id] = now
-
     status = None
     try:
         photo = message.photo[-1]
@@ -96,7 +88,8 @@ async def automatic_character_finder(update, context: ContextTypes.DEFAULT_TYPE)
         image_bytes = bytes(await telegram_file.download_as_bytearray())
         if len(image_bytes) > MAX_IMAGE_BYTES:
             return
-        result = await asyncio.to_thread(_gemini_request, image_bytes, "image/jpeg")
+        async with AI_SEMAPHORE:
+            result = await asyncio.to_thread(_gemini_request, image_bytes, "image/jpeg")
         if not result.get("is_character"):
             return
 
@@ -130,7 +123,3 @@ async def automatic_character_finder(update, context: ContextTypes.DEFAULT_TYPE)
     except Exception as exc:
         logger.warning("Automatic character recognition failed in chat %s: %s", chat.id, exc)
         # Keep group chat quiet; failures are recorded in the service log.
-    finally:
-        # Prevent unbounded growth in long-running bot processes.
-        if len(_last_check) > 5000:
-            _last_check.clear()
