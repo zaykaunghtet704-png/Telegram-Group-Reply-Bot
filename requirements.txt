@@ -8,3 +8,4 @@ py-tgcalls==2.2.11
 yt-dlp[default]>=2026.11.23
 bgutil-ytdlp-pot-provider==2.0.2
 ytmusicapi>=1.12,<2
+gradio_client>=1.7,<2
