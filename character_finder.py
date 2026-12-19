@@ -95,7 +95,7 @@ def _run_tagger(image_bytes: bytes) -> dict:
     if not candidates:
         return {"character": "", "anime": "", "score": 0.0, "alternatives": []}
 
-    ips = raw.get("ip") or []
+    ips = raw.get("ip") or raw.get("copyright") or raw.get("series") or []
     if isinstance(ips, str):
         ips = [ips]
     anime = _clean_tag(ips[0]) if ips else ""
