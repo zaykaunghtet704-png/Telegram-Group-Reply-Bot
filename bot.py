@@ -53,6 +53,7 @@ from games import (
 from music import start_music, stop_music, music_handlers
 from waifu_drop import init_waifu, waifu_handlers, waifu_tracker_handler
 from character_finder import automatic_character_finder
+from roast_mode import init_roast_mode, roastme_command, roast_command, stop_roast_command
 
 BOT_TOKEN = os.getenv("BOT_TOKEN", "").strip()
 OWNER_ID = int(os.getenv("OWNER_ID", "7974865879") or 7974865879)
@@ -2560,6 +2561,7 @@ def main():
     init_rpg_ultimate()
     init_coin_codes()
     init_waifu()
+    init_roast_mode()
     migration = migrate_sqlite_once()
     logger.info("SQLite migration result: %s", migration)
     app = Application.builder().token(BOT_TOKEN).concurrent_updates(12).post_init(post_init).post_shutdown(post_shutdown).build()
@@ -2577,6 +2579,9 @@ def main():
         app.add_handler(love_handler)
     app.add_handler(CommandHandler("id", id_command))
     app.add_handler(CommandHandler("profile", profile_command))
+    app.add_handler(CommandHandler("roastme", roastme_command))
+    app.add_handler(CommandHandler("roast", roast_command))
+    app.add_handler(CommandHandler("stoproast", stop_roast_command))
     app.add_handler(CommandHandler("report", report_command))
     app.add_handler(CommandHandler("reports", reports_command))
     app.add_handler(CommandHandler("closereport", close_report_command))
