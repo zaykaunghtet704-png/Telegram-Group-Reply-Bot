@@ -108,12 +108,12 @@ async def automatic_character_finder(update, context: ContextTypes.DEFAULT_TYPE)
         alternatives = result.get("alternatives") or []
         alternatives = [str(x).strip() for x in alternatives if str(x).strip()][:3]
 
-        lines = ["🔎 **Character Finder**", f"🎭 **Name:** {name}"]
+        lines = ["🔎 Character Finder", f"🎭 Name: {name}"]
         if anime:
-            lines.append(f"📺 **Anime:** {anime}")
-        lines.append(f"🎯 **Confidence:** {confidence * 100:.0f}%")
+            lines.append(f"📺 Anime: {anime}")
+        lines.append(f"🎯 Confidence: {confidence * 100:.0f}%")
         if alternatives and confidence < 0.85:
-            lines.append("🔁 **Possible alternatives:** " + " / ".join(alternatives))
+            lines.append("🔁 Possible alternatives: " + " / ".join(alternatives))
         note = str(result.get("note", "")).strip()
         if note:
             lines.append(f"ℹ️ {note[:180]}")
@@ -124,7 +124,6 @@ async def automatic_character_finder(update, context: ContextTypes.DEFAULT_TYPE)
         ]])
         await message.reply_text(
             "\n".join(lines),
-            parse_mode="Markdown",
             reply_markup=markup,
             disable_web_page_preview=True,
         )
