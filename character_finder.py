@@ -17,7 +17,7 @@ from telegram.ext import ContextTypes
 logger = logging.getLogger(__name__)
 
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "").strip()
-GEMINI_MODEL = os.getenv("CHARACTER_AI_MODEL", "gemini-2.5-flash").strip()
+GEMINI_MODEL = os.getenv("CHARACTER_AI_MODEL", "gemini-3.8-flash").strip()
 MAX_IMAGE_BYTES = 10 * 1024 * 1024
 AI_SEMAPHORE = asyncio.Semaphore(3)
 
@@ -30,14 +30,20 @@ def _gemini_request(image_bytes: bytes, mime_type: str) -> dict:
         + urllib.parse.quote(GEMINI_API_KEY, safe="")
     )
     prompt = (
-        "Identify the anime, manga, or animation character in this image. "
-        "Do not guess if the image is not a recognizable fictional character. "
+        "You are an expert anime and manga character identification system. "
+        "Identify the exact fictional character shown in the image. "
+        "Use visual details such as hairstyle, hair color, eyes, clothing, accessories, "
+        "and distinctive design, and compare them with your knowledge of anime and manga. "
+        "Do not identify a character from a vague resemblance alone. "
+        "Do not invent an anime title or character name. "
+        "If the image is cropped, low quality, fan art, or ambiguous, reduce confidence. "
+        "If you cannot identify the character reliably, set is_character false. "
         "Return ONLY valid JSON with keys: is_character (boolean), "
         "character_name (string), anime_title (string), confidence (number 0 to 1), "
         "alternatives (array of at most 3 strings), note (short string). "
-        "Use the best-known English/Romanized character name. "
-        "If uncertain, lower confidence and include plausible alternatives. "
-        "If no character is identifiable, set is_character false."
+        "Use the official English or commonly used Romanized character name. "
+        "Only provide alternatives when there are genuinely plausible matches. "
+        "Confidence must reflect certainty, not how familiar the character looks."
     )
     import base64
     payload = {
@@ -50,7 +56,10 @@ def _gemini_request(image_bytes: bytes, mime_type: str) -> dict:
                 }},
             ]
         }],
-        "generationConfig": {"temperature": 0.1, "responseMimeType": "application/json"},
+        "generationConfig": {
+            "temperature": 0.0,
+            "responseMimeType": "application/json",
+        },
     }
     request = urllib.request.Request(
         endpoint,
@@ -99,11 +108,15 @@ async def automatic_character_finder(update, context: ContextTypes.DEFAULT_TYPE)
         alternatives = result.get("alternatives") or []
         alternatives = [str(x).strip() for x in alternatives if str(x).strip()][:3]
 
+        # Suppress low-confidence guesses instead of posting likely-wrong names.
+        if confidence < 0.55:
+            return
+
         lines = ["🔎 Character Finder", f"🎭 Name: {name}"]
         if anime:
             lines.append(f"📺 Anime: {anime}")
         lines.append(f"🎯 Confidence: {confidence * 100:.0f}%")
-        if alternatives and confidence < 0.85:
+        if alternatives and confidence < 0.90:
             lines.append("🔁 Possible alternatives: " + " / ".join(alternatives))
         note = str(result.get("note", "")).strip()
         if note:
