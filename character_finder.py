@@ -8,7 +8,6 @@ import json
 import logging
 import os
 import re
-import urllib.error
 import urllib.parse
 import urllib.request
 
@@ -79,7 +78,6 @@ async def automatic_character_finder(update, context: ContextTypes.DEFAULT_TYPE)
         logger.warning("Character finder skipped: GEMINI_API_KEY is not configured")
         return
 
-    status = None
     try:
         photo = message.photo[-1]
         if photo.file_size and photo.file_size > MAX_IMAGE_BYTES:
@@ -93,7 +91,7 @@ async def automatic_character_finder(update, context: ContextTypes.DEFAULT_TYPE)
         if not result.get("is_character"):
             return
 
-        name = str(result.get("character_name", "")).strip()
+        name = str(result.get("character_name", "")).strip()[:256]
         if not name:
             return
         anime = str(result.get("anime_title", "")).strip()
