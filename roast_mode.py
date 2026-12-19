@@ -41,8 +41,7 @@ async def roast_command(update, context):
 
     args = context.args or []
     if len(args) != 2 or not re.fullmatch(r"@[A-Za-z0-9_]{5,32}", args[0]):
-        await msg.reply_text("အသုံးပြုပုံ: /roast @username 100
-အရေအတွက်: 100, 200, 300")
+        await msg.reply_text("အသုံးပြုပုံ: /roast @username 100\nအရေအတွက်: 100, 200, 300")
         return
 
     try:
