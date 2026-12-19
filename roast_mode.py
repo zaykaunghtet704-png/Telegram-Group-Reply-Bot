@@ -1,4 +1,9 @@
-"""Owner-controlled, one-message playful roast command."""
+"""Owner-only roast text generator.
+
+The selected count is delivered as one text document, not as repeated Telegram
+messages. This avoids flooding a group or targeting a user with message spam.
+"""
+import io
 import logging
 import os
 import random
@@ -7,7 +12,6 @@ import re
 logger = logging.getLogger(__name__)
 OWNER_ID = int(os.getenv("OWNER_ID", "7974865879") or 7974865879)
 
-# Light, non-threatening jokes only; one message per command.
 ROAST_LINES = [
     "မင်းရဲ့ Wi-Fi signal လိုပဲ အတွေးလည်း တစ်ခါတလေ ပျောက်တတ်တယ်နော်။",
     "မင်းရဲ့ Loading screen ကတော့ အတွေးထက်တောင် မြန်နေသေးတယ်။",
@@ -20,15 +24,6 @@ ROAST_LINES = [
     "မင်းရဲ့ အတွေးတွေက Internet မရှိတဲ့ Browser လိုပဲ။",
     "မင်းကတော့ Error မဟုတ်ပါဘူး၊ Feature လို့ပဲ သတ်မှတ်လိုက်မယ်။",
 ]
-
-
-async def roastme_command(update, context):
-    msg = update.effective_message
-    if msg:
-        await msg.reply_text(
-            "Roast ကို Bot Owner ကသာ စတင်နိုင်ပါတယ်။ "
-            "တစ်ကြိမ်လျှင် ဟာသစာတိုတစ်ကြောင်းသာ ပို့ပါတယ်။"
-        )
 
 
 async def roast_command(update, context):
@@ -44,15 +39,34 @@ async def roast_command(update, context):
         await msg.reply_text("ဒီ Command ကို Bot Owner သာ အသုံးပြုနိုင်ပါတယ်။")
         return
 
-    target = context.args[0] if context.args else ""
-    if not re.fullmatch(r"@[A-Za-z0-9_]{5,32}", target):
-        await msg.reply_text("အသုံးပြုပုံ: /roast @username")
+    args = context.args or []
+    if len(args) != 2 or not re.fullmatch(r"@[A-Za-z0-9_]{5,32}", args[0]):
+        await msg.reply_text("အသုံးပြုပုံ: /roast @username 100
+အရေအတွက်: 100, 200, 300")
         return
 
-    await msg.reply_text(f"{target} {random.choice(ROAST_LINES)}")
+    try:
+        count = int(args[1])
+    except (TypeError, ValueError):
+        count = 0
+
+    if count not in (100, 200, 300):
+        await msg.reply_text("အရေအတွက်ကို 100၊ 200 သို့မဟုတ် 300 ရွေးပါ။")
+        return
+
+    target = args[0]
+    lines = [f"{i + 1}. {target} — {random.choice(ROAST_LINES)}" for i in range(count)]
+    payload = ("\n".join(lines) + "\n").encode("utf-8")
+    document = io.BytesIO(payload)
+    document.name = f"roast_{count}.txt"
+    await msg.reply_document(
+        document=document,
+        filename=document.name,
+        caption=f"{target} အတွက် ဟာသစာတို {count} ကြောင်း။ စာတစ်ဖိုင်တည်းအဖြစ် ပို့ထားပါတယ်။",
+    )
 
 
 async def stop_roast_command(update, context):
     msg = update.effective_message
     if msg:
-        await msg.reply_text("Roast က တစ်ကြိမ်စာသာ ပို့တာဖြစ်လို့ ရပ်စရာ မရှိပါ။")
+        await msg.reply_text("စာတိုတွေကို တစ်ဖိုင်တည်း ပို့ထားတာဖြစ်လို့ ရပ်စရာ မရှိပါ။")
