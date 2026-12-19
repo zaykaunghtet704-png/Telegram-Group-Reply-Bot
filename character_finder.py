@@ -1,79 +1,113 @@
-"""Automatic anime-character recognition for group photos.
+"""API-key-free anime character finder for Telegram group images.
 
-Uses the Gemini vision API when GEMINI_API_KEY is configured.
-No database tables or existing game/security data are modified.
+Uses the public PixAI Tagger Gradio Space to identify character and series tags.
+No Gemini key, local GPU, database, or existing game/security changes required.
 """
 import asyncio
 import json
 import logging
 import os
-import re
-import urllib.parse
-import urllib.request
+import tempfile
+import threading
+from io import BytesIO
 
+from PIL import Image
+from gradio_client import Client, handle_file
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, CopyTextButton
 from telegram.ext import ContextTypes
 
 logger = logging.getLogger(__name__)
 
-GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "").strip()
-GEMINI_MODEL = os.getenv("CHARACTER_AI_MODEL", "gemini-3.8-flash").strip()
+SPACE_ID = os.getenv("CHARACTER_FINDER_SPACE", "pixai-labs/pixai-tagger-demo").strip()
 MAX_IMAGE_BYTES = 10 * 1024 * 1024
-AI_SEMAPHORE = asyncio.Semaphore(3)
+MIN_CHARACTER_SCORE = 0.80
+CHARACTER_THRESHOLD = 0.75
+AI_SEMAPHORE = asyncio.Semaphore(2)
+_CLIENT = None
+_CLIENT_LOCK = threading.Lock()
+_RESULT_CACHE = {}
+_CACHE_LOCK = threading.Lock()
+MAX_CACHE_ITEMS = 300
 
 
-def _gemini_request(image_bytes: bytes, mime_type: str) -> dict:
-    endpoint = (
-        "https://generativelanguage.googleapis.com/v1beta/models/"
-        + urllib.parse.quote(GEMINI_MODEL, safe="-._")
-        + ":generateContent?key="
-        + urllib.parse.quote(GEMINI_API_KEY, safe="")
-    )
-    prompt = (
-        "You are an expert anime and manga character identification system. "
-        "Identify the exact fictional character shown in the image. "
-        "Use visual details such as hairstyle, hair color, eyes, clothing, accessories, "
-        "and distinctive design, and compare them with your knowledge of anime and manga. "
-        "Do not identify a character from a vague resemblance alone. "
-        "Do not invent an anime title or character name. "
-        "If the image is cropped, low quality, fan art, or ambiguous, reduce confidence. "
-        "If you cannot identify the character reliably, set is_character false. "
-        "Return ONLY valid JSON with keys: is_character (boolean), "
-        "character_name (string), anime_title (string), confidence (number 0 to 1), "
-        "alternatives (array of at most 3 strings), note (short string). "
-        "Use the official English or commonly used Romanized character name. "
-        "Only provide alternatives when there are genuinely plausible matches. "
-        "Confidence must reflect certainty, not how familiar the character looks."
-    )
-    import base64
-    payload = {
-        "contents": [{
-            "parts": [
-                {"text": prompt},
-                {"inline_data": {
-                    "mime_type": mime_type,
-                    "data": base64.b64encode(image_bytes).decode("ascii"),
-                }},
-            ]
-        }],
-        "generationConfig": {
-            "temperature": 0.0,
-            "responseMimeType": "application/json",
-        },
+def _get_client():
+    global _CLIENT
+    if _CLIENT is None:
+        with _CLIENT_LOCK:
+            if _CLIENT is None:
+                _CLIENT = Client(SPACE_ID, verbose=False)
+    return _CLIENT
+
+
+def _clean_tag(value: str) -> str:
+    value = str(value or "").strip()
+    # Danbooru character tags often append the franchise in parentheses.
+    if "_(" in value and value.endswith(")"):
+        value = value.split("_(", 1)[0]
+    value = value.replace("_", " ").replace("-", " ").strip()
+    return " ".join(word[:1].upper() + word[1:] for word in value.split())
+
+
+def _run_tagger(image_bytes: bytes) -> dict:
+    # Normalize Telegram photo/document formats to a compact JPEG for Gradio.
+    with Image.open(BytesIO(image_bytes)) as source:
+        source = source.convert("RGB")
+        source.thumbnail((1280, 1280))
+        with tempfile.NamedTemporaryFile(suffix=".jpg") as tmp:
+            source.save(tmp, format="JPEG", quality=88, optimize=True)
+            tmp.flush()
+            result = _get_client().predict(
+                None,
+                handle_file(tmp.name),
+                "",
+                0.30,
+                CHARACTER_THRESHOLD,
+                "threshold",
+                25,
+                10,
+                True,
+                True,
+                api_name="/predict_image",
+            )
+
+    if not isinstance(result, (list, tuple)) or len(result) < 6:
+        raise ValueError("Unexpected tagger response")
+    raw = result[5]
+    if isinstance(raw, str):
+        raw = json.loads(raw)
+    if not isinstance(raw, dict):
+        raise ValueError("Tagger did not return structured results")
+
+    scores = raw.get("character_scores") or {}
+    if not isinstance(scores, dict):
+        scores = {}
+    candidates = []
+    for tag, score in scores.items():
+        try:
+            score = float(score)
+        except (TypeError, ValueError):
+            continue
+        if score >= MIN_CHARACTER_SCORE:
+            candidates.append((str(tag), max(0.0, min(1.0, score))))
+    candidates.sort(key=lambda item: item[1], reverse=True)
+
+    # If the Space omits score metadata, do not guess a character name.
+    if not candidates:
+        return {"character": "", "anime": "", "score": 0.0, "alternatives": []}
+
+    ips = raw.get("ip") or []
+    if isinstance(ips, str):
+        ips = [ips]
+    anime = _clean_tag(ips[0]) if ips else ""
+
+    return {
+        "character": _clean_tag(candidates[0][0]),
+        "anime": anime,
+        "score": candidates[0][1],
+        "alternatives": [
+            (_clean_tag(tag), score) for tag, score in candidates[1:4]
+        ],
     }
-    request = urllib.request.Request(
-        endpoint,
-        data=json.dumps(payload).encode("utf-8"),
-        headers={"Content-Type": "application/json"},
-        method="POST",
-    )
-    with urllib.request.urlopen(request, timeout=35) as response:
-        data = json.loads(response.read().decode("utf-8"))
-    text = data["candidates"][0]["content"]["parts"][0]["text"]
-    match = re.search(r"\{.*\}", text, re.S)
-    if not match:
-        raise ValueError("AI response did not contain JSON")
-    return json.loads(match.group(0))
 
 
 async def automatic_character_finder(update, context: ContextTypes.DEFAULT_TYPE):
@@ -81,56 +115,80 @@ async def automatic_character_finder(update, context: ContextTypes.DEFAULT_TYPE)
     chat = update.effective_chat
     if not message or not chat or chat.type not in ("group", "supergroup"):
         return
-    if not message.photo:
+
+    media = None
+    if message.photo:
+        media = message.photo[-1]
+    elif message.document and (message.document.mime_type or "").startswith("image/"):
+        media = message.document
+    if not media:
         return
-    if not GEMINI_API_KEY:
-        logger.warning("Character finder skipped: GEMINI_API_KEY is not configured")
+
+    if media.file_size and media.file_size > MAX_IMAGE_BYTES:
         return
+
+    cache_key = getattr(media, "file_unique_id", None)
+    if cache_key:
+        with _CACHE_LOCK:
+            cached = _RESULT_CACHE.get(cache_key)
+        if cached:
+            await _send_result(message, cached)
+            return
 
     try:
-        photo = message.photo[-1]
-        if photo.file_size and photo.file_size > MAX_IMAGE_BYTES:
-            return
-        telegram_file = await context.bot.get_file(photo.file_id)
+        telegram_file = await context.bot.get_file(media.file_id)
         image_bytes = bytes(await telegram_file.download_as_bytearray())
-        if len(image_bytes) > MAX_IMAGE_BYTES:
+        if not image_bytes or len(image_bytes) > MAX_IMAGE_BYTES:
             return
+
         async with AI_SEMAPHORE:
-            result = await asyncio.to_thread(_gemini_request, image_bytes, "image/jpeg")
-        if not result.get("is_character"):
+            result = await asyncio.wait_for(
+                asyncio.to_thread(_run_tagger, image_bytes),
+                timeout=55,
+            )
+
+        if not result.get("character"):
             return
 
-        name = str(result.get("character_name", "")).strip()[:256]
-        if not name:
-            return
-        anime = str(result.get("anime_title", "")).strip()
-        confidence = max(0.0, min(1.0, float(result.get("confidence", 0))))
-        alternatives = result.get("alternatives") or []
-        alternatives = [str(x).strip() for x in alternatives if str(x).strip()][:3]
+        if cache_key:
+            with _CACHE_LOCK:
+                if len(_RESULT_CACHE) >= MAX_CACHE_ITEMS:
+                    _RESULT_CACHE.pop(next(iter(_RESULT_CACHE)))
+                _RESULT_CACHE[cache_key] = result
 
-        # Suppress low-confidence guesses instead of posting likely-wrong names.
-        if confidence < 0.55:
-            return
+        await _send_result(message, result)
 
-        lines = ["🔎 Character Finder", f"🎭 Name: {name}"]
-        if anime:
-            lines.append(f"📺 Anime: {anime}")
-        lines.append(f"🎯 Confidence: {confidence * 100:.0f}%")
-        if alternatives and confidence < 0.90:
-            lines.append("🔁 Possible alternatives: " + " / ".join(alternatives))
-        note = str(result.get("note", "")).strip()
-        if note:
-            lines.append(f"ℹ️ {note[:180]}")
-        lines.append("\n_AI result — verify if accuracy is important._")
-
-        markup = InlineKeyboardMarkup([[
-            InlineKeyboardButton("📋 Copy Name", copy_text=CopyTextButton(text=name))
-        ]])
-        await message.reply_text(
-            "\n".join(lines),
-            reply_markup=markup,
-            disable_web_page_preview=True,
-        )
+    except asyncio.TimeoutError:
+        logger.warning("Character tagger timed out in chat %s", chat.id)
     except Exception as exc:
-        logger.warning("Automatic character recognition failed in chat %s: %s", chat.id, exc)
-        # Keep group chat quiet; failures are recorded in the service log.
+        logger.warning("Character tagger failed in chat %s: %s", chat.id, exc)
+
+
+async def _send_result(message, result: dict):
+    name = result["character"]
+    anime = result.get("anime") or ""
+    score = float(result.get("score", 0.0))
+    alternatives = result.get("alternatives") or []
+
+    lines = [
+        "🔎 Anime Character Finder",
+        f"🎭 Character: {name}",
+    ]
+    if anime:
+        lines.append(f"📺 Anime: {anime}")
+    lines.append(f"🎯 Match score: {score * 100:.0f}%")
+    if alternatives:
+        lines.append(
+            "🔁 Other matches: "
+            + " / ".join(f"{tag} ({value * 100:.0f}%)" for tag, value in alternatives)
+        )
+    lines.append("\n_Result from an anime image tagger. Please verify uncertain matches._")
+
+    keyboard = InlineKeyboardMarkup([[
+        InlineKeyboardButton("📋 Copy Name", copy_text=CopyTextButton(text=name))
+    ]])
+    await message.reply_text(
+        "\n".join(lines),
+        reply_markup=keyboard,
+        disable_web_page_preview=True,
+    )
