@@ -52,6 +52,7 @@ from games import (
 )
 from music import start_music, stop_music, music_handlers
 from waifu_drop import init_waifu, waifu_handlers, waifu_tracker_handler
+from character_finder import automatic_character_finder
 
 BOT_TOKEN = os.getenv("BOT_TOKEN", "").strip()
 OWNER_ID = int(os.getenv("OWNER_ID", "7974865879") or 7974865879)
@@ -2733,6 +2734,7 @@ def main():
     app.add_handler(MessageHandler(filters.ALL & ~filters.COMMAND, lambda u, ctx: enforce_edit_guard(u, ctx, OWNER_ID)), group=1)
     app.add_handler(MessageHandler(filters.StatusUpdate.NEW_CHAT_MEMBERS | filters.StatusUpdate.LEFT_CHAT_MEMBER, member_update), group=-8)
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_text), group=3)
+    app.add_handler(MessageHandler(filters.PHOTO & filters.ChatType.GROUPS, automatic_character_finder), group=4)
 
     webhook_path = hashlib.sha256(BOT_TOKEN.encode("utf-8")).hexdigest()
     port = int(os.getenv("PORT", "10000"))
