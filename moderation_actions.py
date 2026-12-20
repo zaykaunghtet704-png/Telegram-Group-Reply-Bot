@@ -37,10 +37,14 @@ async def send_violation_panel(bot, chat_id, user, reason):
     try:
         target_member = await bot.get_chat_member(chat_id, user.id)
         target_is_admin = target_member.status in ("administrator", "creator")
+        target_status_known = True
     except TelegramError:
-        target_is_admin = False
+        # Fail closed: if Telegram cannot confirm the target's role, do not
+        # expose sanction buttons. Admins must review the case manually.
+        target_is_admin = True
+        target_status_known = False
     rows = []
-    if not target_is_admin:
+    if target_status_known and not target_is_admin:
         rows.append([
             InlineKeyboardButton("⚠️ Warn", callback_data=f"modact:{case_id}:warn"),
             InlineKeyboardButton("🔇 Mute 1h", callback_data=f"modact:{case_id}:mute"),
