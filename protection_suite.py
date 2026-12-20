@@ -175,8 +175,9 @@ async def enforce_content_locks(update, context, owner_id=0):
     with connect() as c:
         row=c.execute("SELECT locked FROM pro_content_locks WHERE chat_id=? AND kind=?", (chat.id,kind)).fetchone()
     if not row or not row["locked"]: return
+    # Group admins are subject to content checks too; owner exemption is above.
     try:
-        if _admin(await context.bot.get_chat_member(chat.id,user.id)): return
+        await context.bot.get_chat_member(chat.id,user.id)
     except TelegramError:
         return
     try:
@@ -209,9 +210,9 @@ async def enforce_protection(update, context, owner_id=0):
     if not msg or not chat or chat.type not in ("group","supergroup") or not user or user.is_bot or (owner_id and user.id==owner_id): return
     cfg=_settings(chat.id)
     if not cfg["enabled"]: return
+    # Do not exempt group admins from suspicious-content checks.
     try:
-        member=await context.bot.get_chat_member(chat.id,user.id)
-        if _admin(member): return
+        await context.bot.get_chat_member(chat.id,user.id)
     except TelegramError: return
     access=_access(chat.id,user.id)
     if access and access["mode"]=="allow": return
@@ -250,8 +251,9 @@ async def enforce_edit_guard(update, context, owner_id=0):
     if not msg or not chat or chat.type not in ("group","supergroup") or not user or user.is_bot or (owner_id and user.id==owner_id): return
     cfg=_settings(chat.id)
     if not cfg["enabled"] or not cfg["edit_guard"]: return
+    # Rapid-edit protection applies to admins as well as members.
     try:
-        if _admin(await context.bot.get_chat_member(chat.id,user.id)): return
+        await context.bot.get_chat_member(chat.id,user.id)
     except TelegramError: return
     now=time.time(); q=EDIT_WINDOWS[(chat.id,user.id)]
     while q and now-q[0]>60: q.popleft()
