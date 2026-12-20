@@ -16,13 +16,21 @@ DATABASE_URL = os.getenv("DATABASE_URL", "").strip()
 
 SERIAL_TABLES = {
     "replies", "blocked_words", "raid_actions",
-    "owner_cases", "warnings", "learned_pairs", "member_notes", "member_reports", "owner_action_logs", "love_reports", "love_deliveries",
+    "owner_cases", "warnings", "moderation_action_cases", "security_audit_logs",
+    "join_raid_events", "report_abuse_signals", "learned_pairs", "member_notes", "member_reports",
+    "owner_action_logs", "love_reports", "love_deliveries",
 }
 MIGRATION_TABLES = (
+    "pro_protection_settings", "pro_member_access", "pro_content_locks", "pro_emergency_state",
     "settings", "replies", "usage", "known_users", "known_groups",
-    "security_settings", "blocked_words", "raid_actions", "owner_cases",
-    "moderation_settings", "warnings", "learning_settings", "learned_pairs",
+    "security_settings", "blocked_words", "allowed_link_domains", "raid_actions", "owner_cases", "fake_admin_alerts",
+    "moderation_action_cases", "security_audit_logs",
+    "group_media_locks", "join_raid_events", "join_raid_config",
+    "member_verification_settings", "member_verification_challenges", "report_abuse_signals", "forward_lock_settings", "service_message_settings",
+    "moderation_settings", "warnings", "learning_settings", "learned_pairs", "learn_messages",
     "learn_pending", "member_profiles", "member_notes", "member_reports", "group_rules",
+    "waifu_cards", "waifu_inventory", "waifu_group_settings", "waifu_active_drops",
+    "game_wallets", "game_quiz_players", "game_mines",
     "owner_settings", "owner_action_logs", "owner_bans", "love_profiles", "love_channels", "love_group_settings", "love_dm_subscribers", "love_likes", "love_blocks", "love_reports", "love_deliveries",
     "game_groups", "game_accounts", "game_cooldowns", "game_quizzes", "game_duels",
     "coin_codes", "coin_code_redemptions",

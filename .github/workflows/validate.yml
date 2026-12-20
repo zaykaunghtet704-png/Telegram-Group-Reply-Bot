@@ -2,7 +2,7 @@ name: Validate Python bot
 
 on:
   push:
-    branches: [main]
+    branches: [main, pro-max-group-security]
   pull_request:
     branches: [main]
 

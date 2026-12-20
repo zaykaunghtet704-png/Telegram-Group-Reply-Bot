@@ -237,6 +237,11 @@ async def report_command(update, context):
         await msg.reply_text("ဒီ User ကို Report မလုပ်နိုင်ပါ။")
         return
     reason = " ".join(context.args).strip() or "အကြောင်းပြချက် မဖော်ပြထားပါ"
+    from report_abuse import assess_report, record_report_risk
+    assessment = assess_report(chat.id, user.id, target.id, reason)
+    if assessment["blocked"]:
+        await msg.reply_text("🛡️ Report Abuse Protection: ၁၀ မိနစ်အတွင်း Report ၅ ခု ပို့ထားပြီးဖြစ်လို့ ခဏစောင့်ပြီးမှ ထပ်တင်ပါ။")
+        return
     with connect() as conn:
         cur = conn.execute(
             """INSERT INTO member_reports
@@ -245,6 +250,14 @@ async def report_command(update, context):
             (chat.id, user.id, target.id, msg.reply_to_message.message_id, reason[:500], time.time()),
         )
         report_id = cur.lastrowid
+    record_report_risk(chat.id, user.id, report_id, assessment)
+    risk_note = ""
+    if assessment["score"] > 0:
+        risk_note = (
+            f"\n🛡️ Abuse Risk: {assessment['level'].upper()} ({assessment['score']}/100)"
+            f"\nSignals: {', '.join(assessment['signals'])}"
+            "\nမှတ်ချက်: သံသယ Signal သာဖြစ်ပြီး အပြစ်ရှိကြောင်း သက်သေမဟုတ်ပါ။"
+        )
     await msg.reply_text(f"🚨 Report #{report_id} ကို Group Admin များထံ မှတ်တမ်းတင်ပို့ထားပါပြီ။")
     try:
         admins = await context.bot.get_chat_administrators(chat.id)
@@ -258,7 +271,8 @@ async def report_command(update, context):
                     f"တိုင်သူ: {user.full_name} ({user.id})\n"
                     f"တိုင်ခံရသူ: {target.full_name} ({target.id})\n"
                     f"အကြောင်းပြချက်: {reason[:500]}\n"
-                    f"Message ID: {msg.reply_to_message.message_id}",
+                    f"Message ID: {msg.reply_to_message.message_id}"
+                    f"{risk_note}",
                 )
             except Exception:
                 pass
