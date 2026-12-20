@@ -119,11 +119,6 @@ async def report_guard_command(update, context):
     )
 
 
-def _image_part(message, bot):
-    """Download one supported image; return (mime_type, base64) or None."""
-    return None
-
-
 async def _get_image_data(message, bot):
     media = None
     mime = None
@@ -174,13 +169,12 @@ def _gemini_request(prompt, image_data, api_key):
     url = (
         "https://generativelanguage.googleapis.com/v1beta/models/"
         + MODEL
-        + ":generateContent?key="
-        + api_key
+        + ":generateContent"
     )
     request = urllib.request.Request(
         url,
         data=json.dumps(payload).encode("utf-8"),
-        headers={"Content-Type": "application/json"},
+        headers={"Content-Type": "application/json", "x-goog-api-key": api_key},
         method="POST",
     )
     with urllib.request.urlopen(request, timeout=12) as response:
@@ -238,9 +232,10 @@ async def report_guard_message(update, context):
     if not text_value and not image_data:
         return
 
-    digest = hashlib.sha256(
-        (text_value + "|" + (image_data["data"][:256] if image_data else "")).encode("utf-8")
-    ).hexdigest()
+    digest_builder = hashlib.sha256(text_value.encode("utf-8"))
+    if image_data:
+        digest_builder.update(base64.b64decode(image_data["data"]))
+    digest = digest_builder.hexdigest()
     now = time.time()
     cached = _CACHE.get(digest)
     if cached and now - cached[0] <= _CACHE_TTL:
