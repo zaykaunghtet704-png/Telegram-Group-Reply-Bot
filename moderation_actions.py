@@ -1,4 +1,5 @@
 """Inline moderation actions shown after an offending message is deleted."""
+import html
 import time
 
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, ChatPermissions
@@ -58,7 +59,7 @@ async def send_violation_panel(bot, chat_id, user, reason):
         f"🛡️ <b>မြအေး • Group Security</b>\n"
         f"━━━━━━━━━━━━━━━━━━\n"
         f"👤 Member: {mention}\n"
-        f"⚠️ Reason: {reason}\n"
+        f"⚠️ Reason: {html.escape(str(reason))}\n"
         f"🗑️ Message: Deleted\n\n"
         f"အရေးယူမှုကို Admin က ရွေးချယ်ပါ။",
         parse_mode="HTML",
