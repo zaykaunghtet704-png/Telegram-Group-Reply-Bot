@@ -90,10 +90,9 @@ async def moderate_content(update: Update, context: ContextTypes.DEFAULT_TYPE, o
     cfg = get_settings(chat.id)
     if not cfg["adult_filter"]:
         return
+    # The adult-content filter must not silently exempt group admins.
     try:
-        member = await context.bot.get_chat_member(chat.id, user.id)
-        if is_admin(member):
-            return
+        await context.bot.get_chat_member(chat.id, user.id)
     except TelegramError:
         return
     body = msg.text or msg.caption or ""
