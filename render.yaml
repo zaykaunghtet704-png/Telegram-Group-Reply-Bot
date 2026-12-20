@@ -9,6 +9,10 @@ services:
         sync: false
       - key: OWNER_ID
         value: "7974865879"
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: GEMINI_MODEL
+        value: gemini-3.5-flash-lite
       - key: DATABASE_URL
         sync: false
       - key: MUSIC_API_ID
