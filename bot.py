@@ -25,6 +25,7 @@ from advanced_security import (init_advanced_security, media_lock_command, media
 from member_verification import (init_member_verification, verification_command, verification_timeout_command, verify_new_member, verification_callback, expire_verification_challenges)
 from security_audit import (init_security_audit, security_logs_command, security_health_command, verification_pending_command, verification_admin_callback)
 from report_abuse import init_report_abuse, report_risk_command
+from report_guard import init_report_guard_db, report_guard_command, report_guard_message
 from protection_suite import (init_protection_suite, protection_command, member_access_command, content_lock_command, enforce_content_locks, enforce_protection, enforce_edit_guard, emergency_command)
 from group_features import init_group_features, set_rules_command, rules_command, lock_command, unlock_command
 from owner_control import (init_owner_control, owner_command, owner_callback,
@@ -2501,6 +2502,7 @@ async def post_init(app):
         ("securitylogs", "Show recent group security events"),
         ("securityhealth", "Check bot security permissions"),
         ("reportrisk", "Review suspicious report-command activity"),
+        ("reportguard", "Toggle Gemini AI report-risk protection"),
         ("addfilterword", "Add blocked phrase"),
         ("listfilterwords", "List blocked phrases"),
         ("delfilterword", "Delete blocked phrase"),
@@ -2550,6 +2552,7 @@ def main():
     init_member_verification()
     init_security_audit()
     init_report_abuse()
+    init_report_guard_db()
     init_protection_suite()
     init_member_features()
     init_group_features()
@@ -2712,6 +2715,7 @@ def main():
     app.add_handler(CommandHandler("securitylogs", security_logs_command))
     app.add_handler(CommandHandler("securityhealth", security_health_command))
     app.add_handler(CommandHandler("reportrisk", report_risk_command))
+    app.add_handler(CommandHandler("reportguard", report_guard_command))
     app.add_handler(CommandHandler("learned", learned_list_command))
     app.add_handler(CommandHandler("forgetlearned", forget_learned_command))
     app.add_handler(CommandHandler("setlearnthreshold", set_learn_threshold))
@@ -2727,6 +2731,7 @@ def main():
     app.add_handler(CallbackQueryHandler(panel_callback, pattern=r"^panel:"))
     app.add_handler(ChatMemberHandler(lambda u, ctx: monitor_member_change(u, ctx, OWNER_ID), ChatMemberHandler.CHAT_MEMBER))
     app.add_handler(ChatMemberHandler(bot_membership_update, ChatMemberHandler.MY_CHAT_MEMBER))
+    app.add_handler(MessageHandler(filters.ALL & ~filters.COMMAND, report_guard_message), group=-6)
     app.add_handler(MessageHandler(filters.ALL & ~filters.COMMAND, lambda u, ctx: enforce_content_locks(u, ctx, OWNER_ID)), group=-5)
     app.add_handler(MessageHandler(filters.ALL & ~filters.COMMAND, lambda u, ctx: enforce_media_lock(u, ctx, OWNER_ID)), group=-3)
     app.add_handler(MessageHandler(filters.ALL & ~filters.COMMAND, lambda u, ctx: enforce_service_message_cleanup(u, ctx, OWNER_ID), block=False), group=-4)
