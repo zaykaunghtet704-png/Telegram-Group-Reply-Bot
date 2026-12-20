@@ -126,10 +126,12 @@ async def moderate_message(update, context, owner_id):
     if not msg or not chat or chat.type not in ("group", "supergroup") or not user or user.is_bot or (owner_id and user.id == owner_id): return
     cfg = get_security(chat.id)
     if not cfg["enabled"]: return
+    # Scan ordinary members and group admins alike. Only the configured bot owner
+    # is exempt above; admin status is not a content-moderation bypass.
     try:
-        member = await context.bot.get_chat_member(chat.id, user.id)
-        if is_admin_member(member): return
-    except Exception: return
+        await context.bot.get_chat_member(chat.id, user.id)
+    except Exception:
+        return
     # Alert-only impersonation heuristic: role-like display names are not proof of intent.
     identity = " ".join([user.full_name or "", user.username or ""]).casefold()
     role_terms = ("admin", "administrator", "moderator", "mod team", "owner", "official", "support team", "security team")
