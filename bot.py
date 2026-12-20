@@ -8,6 +8,7 @@ import subprocess
 import random
 import re
 import time
+import httpx
 from collections import defaultdict, deque
 from pathlib import Path
 from database import connect as db, DB_PATH, migrate_sqlite_once, export_database_json
@@ -57,6 +58,8 @@ from character_finder import automatic_character_finder
 from roast_mode import roast_command, stop_roast_command
 
 BOT_TOKEN = os.getenv("BOT_TOKEN", "").strip()
+GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "").strip()
+GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite").strip()
 OWNER_ID = int(os.getenv("OWNER_ID", "7974865879") or 7974865879)
 GAME_WEBAPP_URL = os.getenv("GAME_WEBAPP_URL", "").strip().rstrip("/")
 if GAME_WEBAPP_URL and not GAME_WEBAPP_URL.startswith(("https://", "http://")):
@@ -1905,36 +1908,96 @@ def smart_conversation_reply(text):
     return None
 
 
+async def gemini_chat_reply(message_text, replied_text=""):
+    """Generate a concise Burmese/English group reply with Gemini; return None if unavailable."""
+    if not GEMINI_API_KEY:
+        return None
+
+    prompt = message_text or ""
+    if replied_text:
+        prompt = (
+            "The member is replying to this earlier message from the bot:\n"
+            f"{replied_text[:1200]}\n\n"
+            "The member's new message is:\n"
+            f"{message_text[:2000]}"
+        )
+
+    url = (
+        "https://generativelanguage.googleapis.com/v1beta/models/"
+        f"{GEMINI_MODEL}:generateContent"
+    )
+    payload = {
+        "systemInstruction": {
+            "parts": [{
+                "text": (
+                    "You are Mya Aye, a friendly Telegram group assistant. "
+                    "Reply naturally and directly to the member. Use Burmese when "
+                    "they write Burmese and English when they write English. "
+                    "Keep replies concise, do not claim to be human, do not invent "
+                    "facts, and do not repeat greetings unnecessarily."
+                )
+            }]
+        },
+        "contents": [{"role": "user", "parts": [{"text": prompt}]}],
+        "generationConfig": {"temperature": 0.75, "maxOutputTokens": 180},
+    }
+
+    try:
+        async with httpx.AsyncClient(timeout=25.0) as client:
+            response = await client.post(
+                url,
+                params={"key": GEMINI_API_KEY},
+                json=payload,
+            )
+        if response.status_code != 200:
+            logger.warning(
+                "Gemini request failed with HTTP %s: %s",
+                response.status_code,
+                response.text[:500],
+            )
+            return None
+        data = response.json()
+        parts = data.get("candidates", [{}])[0].get("content", {}).get("parts", [])
+        answer = " ".join(
+            part.get("text", "").strip()
+            for part in parts
+            if part.get("text", "").strip()
+        ).strip()
+        return answer[:3500] if answer else None
+    except Exception:
+        logger.exception("Gemini conversation request failed")
+        return None
+
+
 async def handle_text(update, context):
 
     msg, chat, user = update.effective_message, update.effective_chat, update.effective_user
     if not msg or not msg.text or not is_group(chat) or not user or user.is_bot:
         return
 
-    # Respond whenever a group member calls the bot by its chosen name.
-    normalized_text = " ".join(msg.text.casefold().split())
-    if "မြအေး" in normalized_text:
-        call_replies = [
-            "ရှင် 😄 မြအေး ဒီမှာရှိတယ်နော်။ စကားပြောလို့ရတယ်၊ Coin နဲ့ ဂိမ်းတွေလည်း အတူဆော့လို့ရတယ်။ /games လို့ရိုက်ပြီး ဂိမ်းတွေကြည့်လိုက်နော် 💗",
-            "ဟုတ်ကဲ့ရှင် 💗 မြအေးကို ခေါ်တာလား။ ဘာပြောမလဲ။ Quiz / Spin / Fish / Hunt / Mines / Duel လည်း အတူဆော့ကြမယ်နော်။",
-            "မြအေးရှိပါတယ်ရှင် 🥰 စကားလာပြောလို့ရတယ်နော်။ ဂိမ်းဆော့ချင်ရင် /games ကိုနှိပ်လိုက်ပါ။",
-        ]
-        await msg.reply_text(random.choice(call_replies), reply_to_message_id=msg.message_id)
-        return
-
     s = get_settings(chat.id)
     now = time.time()
 
-    # Smart conversation is separate from the always-on learning memory.
+    # AI replies only when a member addresses Mya Aye or replies to the bot.
+    normalized_text = " ".join(msg.text.casefold().split())
     replied_to_bot = bool(
         msg.reply_to_message
         and msg.reply_to_message.from_user
         and context.bot.id == msg.reply_to_message.from_user.id
     )
-    smart_reply = smart_conversation_reply(msg.text) if s["enabled"] else None
-    if replied_to_bot and not smart_reply:
-        smart_reply = "ဟုတ်ကဲ့ရှင် 💗 မြအေး နားထောင်နေပါတယ်။ ဆက်ပြောပါနော်။"
-    if smart_reply:
+    addressed_to_bot = "မြအေး" in normalized_text
+    if addressed_to_bot or replied_to_bot:
+        replied_text = (
+            msg.reply_to_message.text or msg.reply_to_message.caption or ""
+            if replied_to_bot else ""
+        )
+        smart_reply = await gemini_chat_reply(msg.text, replied_text)
+        if not smart_reply:
+            smart_reply = (
+                "ဟုတ်ကဲ့ရှင် 💗 မြအေး နားထောင်နေပါတယ်။ ဆက်ပြောပါနော်။"
+                if replied_to_bot else
+                "ရှင်၊ မြအေး ဒီမှာရှိပါတယ်။ ဘာကူညီပေးရမလဲ။"
+            )
         await msg.reply_text(smart_reply, reply_to_message_id=msg.message_id)
         SMART_CHAT_LAST_REPLY[chat.id] = now
         SMART_USER_LAST_REPLY[(chat.id, user.id)] = now
