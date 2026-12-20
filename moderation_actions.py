@@ -31,13 +31,23 @@ async def send_violation_panel(bot, chat_id, user, reason):
         )
         case_id = cur.lastrowid
 
-    keyboard = InlineKeyboardMarkup([
-        [
+    # Admins are moderated too, but Telegram does not let a bot sanction
+    # another administrator. Give every case a review action; only ordinary
+    # members receive Warn/Mute/Ban controls.
+    try:
+        target_member = await bot.get_chat_member(chat_id, user.id)
+        target_is_admin = target_member.status in ("administrator", "creator")
+    except TelegramError:
+        target_is_admin = False
+    rows = []
+    if not target_is_admin:
+        rows.append([
             InlineKeyboardButton("⚠️ Warn", callback_data=f"modact:{case_id}:warn"),
             InlineKeyboardButton("🔇 Mute 1h", callback_data=f"modact:{case_id}:mute"),
             InlineKeyboardButton("⛔ Ban", callback_data=f"modact:{case_id}:ban"),
-        ],
-    ])
+        ])
+    rows.append([InlineKeyboardButton("🔎 Admin Review", callback_data=f"modact:{case_id}:review")])
+    keyboard = InlineKeyboardMarkup(rows)
     mention = user.mention_html()
     await bot.send_message(
         chat_id,
@@ -92,6 +102,29 @@ async def moderation_action_callback(update, context, owner_id=OWNER_ID):
     if not case or case["status"] != "pending":
         await query.answer("ဒီအမှုကို အရေးယူပြီးပါပြီ သို့မဟုတ် သက်တမ်းကုန်သွားပါပြီ။", show_alert=True)
         return True
+    if action == "review":
+        with connect() as conn:
+            claimed = conn.execute(
+                "UPDATE moderation_action_cases SET status='reviewed' "
+                "WHERE id=? AND chat_id=? AND status='pending'",
+                (case_id, chat.id),
+            )
+        if claimed.rowcount != 1:
+            await query.answer("ဒီအမှုကို အခြား Admin က ကိုင်တွယ်နေပါပြီ။", show_alert=True)
+            return True
+        from security_audit import log_security_event
+        log_security_event(chat.id, "moderation_reviewed", case["reason"], query.from_user.id, int(case["target_id"]))
+        await query.answer("Review မှတ်တမ်းတင်ပြီးပါပြီ။")
+        try:
+            await query.edit_message_text(
+                (query.message.text or "") + f"\n\n🔎 Admin Review ပြီးပါပြီ။\n👮 By: {query.from_user.mention_html()}",
+                parse_mode="HTML",
+                reply_markup=None,
+            )
+        except TelegramError:
+            pass
+        return True
+
     if action not in ("warn", "mute", "ban"):
         await query.answer("အရေးယူမှု မမှန်ကန်ပါ။", show_alert=True)
         return True
