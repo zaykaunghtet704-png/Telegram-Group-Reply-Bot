@@ -20,7 +20,7 @@ from telegram.ext import ApplicationHandlerStop
 from moderation_actions import send_violation_panel
 
 OWNER_ID = int(os.getenv("OWNER_ID", "7974865879") or 7974865879)
-MODEL = os.getenv("GEMINI_MODERATION_MODEL", "gemini-2.5-flash").strip()
+MODEL = os.getenv("GEMINI_MODERATION_MODEL", "gemini-3.8-flash").strip()
 CONFIDENCE_THRESHOLD = 0.93
 MAX_IMAGE_BYTES = 8 * 1024 * 1024
 _CACHE = {}
