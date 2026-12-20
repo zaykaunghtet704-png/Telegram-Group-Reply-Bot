@@ -139,10 +139,9 @@ async def enforce_media_lock(update, context, owner_id=0):
     kind = _message_media_type(msg)
     if not kind or not get_media_locks(chat.id).get(kind):
         return
+    # Media locks also apply to group admins; only the bot owner is exempt.
     try:
-        member = await context.bot.get_chat_member(chat.id, user.id)
-        if _admin(member):
-            return
+        await context.bot.get_chat_member(chat.id, user.id)
     except TelegramError:
         return
     try:
