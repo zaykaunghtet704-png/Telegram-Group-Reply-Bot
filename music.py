@@ -89,18 +89,95 @@ async def stop_music():
     _calls = None
 
 
-async def _search_download(query):
-    """Search YouTube and download one audio track; return metadata and path."""
+def _resolve_youtube_track(query):
+    """Resolve a search phrase or URL to a YouTube video URL and metadata."""
     import yt_dlp
 
-    folder = tempfile.mkdtemp(prefix="myae_music_")
+    options = {
+        "quiet": True,
+        "no_warnings": True,
+        "noplaylist": True,
+        "default_search": "ytsearch1",
+        "skip_download": True,
+    }
+    with yt_dlp.YoutubeDL(options) as ydl:
+        info = ydl.extract_info(query, download=False)
+        if info and "entries" in info:
+            info = next((item for item in info["entries"] if item), None)
+        if not info:
+            raise ValueError("သီချင်းမတွေ့ပါ။")
+        return {
+            "title": info.get("title") or "Unknown",
+            "url": info.get("webpage_url") or query,
+            "duration": int(info.get("duration") or 0),
+        }
+
+
+def _download_with_cobalt(video_url, folder):
+    """Ask our self-hosted Cobalt API for audio and save its returned tunnel."""
+    import json
+    import urllib.request
+
+    api_url = os.getenv("COBALT_API_URL", "").strip().rstrip("/")
+    api_key = os.getenv("COBALT_API_KEY", "").strip()
+    if not api_url:
+        raise RuntimeError("COBALT_API_URL မသတ်မှတ်ရသေးပါ။")
+
+    payload = {
+        "url": video_url,
+        "downloadMode": "audio",
+        "audioFormat": "opus",
+        "audioBitrate": "128",
+        "filenameStyle": "basic",
+    }
+    headers = {
+        "Accept": "application/json",
+        "Content-Type": "application/json",
+        "User-Agent": "MyaAyeMusicBot/1.0",
+    }
+    if api_key:
+        headers["Authorization"] = f"Api-Key {api_key}"
+
+    request = urllib.request.Request(
+        api_url + "/",
+        data=json.dumps(payload).encode("utf-8"),
+        headers=headers,
+        method="POST",
+    )
+    with urllib.request.urlopen(request, timeout=45) as response:
+        result = json.loads(response.read().decode("utf-8"))
+
+    if result.get("status") not in ("tunnel", "redirect") or not result.get("url"):
+        error = result.get("error", {}).get("code", "unknown_error")
+        raise RuntimeError(f"Cobalt API error: {error}")
+
+    audio_path = str(Path(folder) / "track.opus")
+    download_request = urllib.request.Request(
+        result["url"],
+        headers={"User-Agent": "MyaAyeMusicBot/1.0"},
+    )
+    with urllib.request.urlopen(download_request, timeout=90) as response:
+        content_type = response.headers.get("Content-Type", "")
+        if "text/html" in content_type.lower():
+            raise RuntimeError("Cobalt returned an HTML page instead of audio.")
+        with open(audio_path, "wb") as output:
+            shutil.copyfileobj(response, output)
+
+    if not os.path.exists(audio_path) or os.path.getsize(audio_path) < 1024:
+        raise RuntimeError("Cobalt audio download is empty or incomplete.")
+    return audio_path
+
+
+def _download_with_ytdlp(video_url, folder):
+    """Fallback downloader if the self-hosted Cobalt API is unavailable."""
+    import yt_dlp
+
     options = {
         "format": "bestaudio/best",
         "outtmpl": str(Path(folder) / "%(id)s.%(ext)s"),
         "noplaylist": True,
         "quiet": True,
         "no_warnings": True,
-        "default_search": "ytsearch1",
         "max_filesize": 80 * 1024 * 1024,
         "match_filter": yt_dlp.utils.match_filter_func("duration <= 1800"),
         "postprocessors": [{
@@ -109,28 +186,39 @@ async def _search_download(query):
             "preferredquality": "128",
         }],
     }
+    with yt_dlp.YoutubeDL(options) as ydl:
+        info = ydl.extract_info(video_url, download=True)
+        path = str(Path(ydl.prepare_filename(info)).with_suffix(".opus"))
+        if not os.path.exists(path):
+            candidates = list(Path(folder).glob("*.opus"))
+            path = str(candidates[0]) if candidates else path
+        if not os.path.exists(path):
+            raise FileNotFoundError("Downloaded audio file is missing")
+        return path
+
+
+async def _search_download(query):
+    """Search YouTube, then use self-hosted Cobalt; fall back to yt-dlp."""
+    folder = tempfile.mkdtemp(prefix="myae_music_")
 
     def work():
-        with yt_dlp.YoutubeDL(options) as ydl:
-            info = ydl.extract_info(query, download=True)
-            if "entries" in info:
-                info = next((x for x in info["entries"] if x), None)
-            if not info:
-                raise ValueError("သီချင်းမတွေ့ပါ။")
-            path = ydl.prepare_filename(info)
-            path = str(Path(path).with_suffix(".opus"))
-            if not os.path.exists(path):
-                candidates = list(Path(folder).glob("*"))
-                path = str(candidates[0]) if candidates else path
-            if not os.path.exists(path):
-                raise FileNotFoundError("Downloaded audio file is missing")
-            return {
-                "title": info.get("title") or "Unknown",
-                "url": info.get("webpage_url") or "",
-                "duration": int(info.get("duration") or 0),
-                "path": path,
-                "folder": folder,
-            }
+        metadata = _resolve_youtube_track(query)
+        duration = metadata.get("duration", 0)
+        if duration and duration > 1800:
+            raise ValueError("သီချင်းအရှည်သည် မိနစ် ၃၀ ထက် မကျော်ရပါ။")
+
+        cobalt_url = os.getenv("COBALT_API_URL", "").strip()
+        if cobalt_url:
+            try:
+                path = _download_with_cobalt(metadata["url"], folder)
+                metadata.update({"path": path, "folder": folder, "source": "Cobalt API"})
+                return metadata
+            except Exception:
+                log.exception("Cobalt API failed; falling back to yt-dlp")
+
+        path = _download_with_ytdlp(metadata["url"], folder)
+        metadata.update({"path": path, "folder": folder, "source": "yt-dlp fallback"})
+        return metadata
 
     try:
         return await asyncio.to_thread(work)
